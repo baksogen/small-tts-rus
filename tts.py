@@ -285,3 +285,146 @@ def predict(l,c,r,b,e,s,d,t):
        for x,y,w,u,v,a,f,g,m,j in zip(*rows)]
   h = [tanh(dot(row,h)*1.45/15) for row in U]
   return [dot(row,h)*1.7/15 for row in O]
+
+# Adjust the 40 log bands for consonant releases and vowel formants.
+EQ = [-120,-95,-64,-34,-4,17,33,50,66,77,84,93,102,109,112,113,116,118,119,119,
+      121,124,126,129,135,140,145,149,148,147,146,146,146,129,102,89,69,57,48,34]
+
+def spectrum(c,t,s,out):
+  v = 0 if c in 'psSktTfhB' else min(1,max(0,(out[0]/7+.5)*1.14-.066))
+  x = [a-min((i+1)*.39+1.75,6.3)+EQ[i]*.0084 for i,a in enumerate(out[1:])]
+  y = x[:1]*4+x+x[-1:]*4
+  gain = .95 if c in 'ptkdbgfThvD' else .15 if c in 'szSZBC' else .08 if c in 'mnlN' else 0
+  gain -= .35*(s<0)
+  x = [a+gain+.235*(a-sum(y[i:i+9])/9) for i,a in enumerate(x)]
+  if c in 'szS': x = [a+.27 for a in x]
+  if c in 'nm':
+    v = .95
+    x = [a+(.32 if i<4 else .28 if i>11 else .45) for i,a in enumerate(x)]
+  if c=='a': x[4:11] = [a+b for a,b in zip(x[4:11],[-.61,-.65,-.02,.97,1.4,.86,.28])]
+  if c=='e': x[5:8] = [a+.23 for a in x[5:8]]
+  if c in 'bdg':
+    release = max(-.5,.93-8*abs(t-.78))
+    lo,hi = (.51,-.41) if c=='d' else (-.47,.38)
+    x = [a+release+(lo if i<5 else hi if i>11 else 0) for i,a in enumerate(x)]
+  if c in 'pb':
+    x = [a+max(0,1-5*abs(t-.68))*(1.2 if 5<i<14 else -1 if i>17 else .38)
+         for i,a in enumerate(x)]
+  if c in 'pk': x = [a+max(-.65,1.02-8*abs(t-.68)) for a in x]
+  if c=='p': x = [a+(-.6 if 3<=i<12 else .58) for i,a in enumerate(x)]
+  if c=='v':
+    h = max(0,1-5*(t-.5)**2)
+    v = min(v,1-.38*h)
+    x = [a-.28*h if i<6 else max(a,-5.2-((i-32)/10)**2+3.8*(h-1)) for i,a in enumerate(x)]
+  if c in 'Ii': x = [a+(.53 if i<5 else -.42 if i>10 else -.3) for i,a in enumerate(x)]
+  if c=='T': x[26:] = [a+.42 for a in x[26:]]
+  if c=='t':
+    g = max(-5,-27*abs(t-.57))
+    x[:8] = [a+.3 for a in x[:8]]
+    x[8:] = [min(a+g*.18+.25,-1.72+g) for a in x[8:]]
+    x[24:] = [max(a,g-1.86-max(0,36-i)*.07) for i,a in enumerate(x[24:],24)]
+  return v,x,(sum(4**a for a in x)**.5+.3)**(-.15)
+
+def phrase(ws,punc):
+  spans,pitch = plan(ws,punc)
+  i = 0
+  for l,c,r,b,e,s,n,weak in spans:
+    # Approximate log2(n/17) on a small interval around 1.
+    g,j = n/17,0
+    while g<.7: g*=2; j-=1
+    while g>1.4: g/=2; j+=1
+    d = .46*(j+2.88539*(g-1)/(g+1))
+    for k in range(n):
+      t = (k+.5)/n
+      left = len(pitch)-i
+      f = 179+pitch[i]*20+4*(1j**(i*.036)).imag
+      f += max(0,1-left/69)**1.6*(49 if punc=='?' else 24 if punc==',' else -8)
+      v,x,rms = spectrum(P[c],t,s,predict(l,c,r,b,e,s,d,t*2-1))
+      rms *= .87+.19*(1j**(i*.029)).imag**2
+      rms *= (1-.24*weak+.094*pitch[i]+.1*s)
+      yield min(259,max(117,f)),v,x,rms*(1-.55*max(0,1-left/32)**2)
+      i += 1
+
+def frames(text):
+  pause = (183,0,None,0)
+  yield from [pause]*20
+  found = False
+  for ws,punc in phrases(text):
+    found = True
+    yield from phrase(ws,punc)
+    yield from [pause]*(31 if punc in ',;:' else 57)
+  if not found: raise ValueError('expected English text or digits')
+
+# 256-point FFT. Reuse the bit reversal and twiddles for every frame.
+rev = [int(f'{i:08b}'[::-1],2) for i in range(256)]
+stages = [[1j**(i*2/n) for i in range(n)] for n in (1,2,4,8,16,32,64,128)]
+window = [(1j**(i/128)).imag for i in range(256)]
+
+def fft(x):
+  y = [x[i] for i in rev]
+  for roots in stages:
+    n = len(roots)
+    for j in range(0,256,2*n):
+      for i,z in enumerate(roots,j):
+        a,b = y[i],z*y[i+n]
+        y[i],y[i+n] = a+b,a-b
+  return y
+
+def bands():
+  edges = [*range(0,3201,100),3500,3800,4150,4600,5200,5900,6700,7600,8000]
+  i = 0
+  for j in range(129):
+    f = 16000*j/256
+    while edges[i+1]<f: i += 1
+    a = (f-edges[i])/(edges[i+1]-edges[i])
+    yield i,1-a,a,.998-min(.31,.30*(f/3500)**2)-.54*min(1,(f/4800)**2)
+
+bins = list(bands())
+
+def filter_frame(w,prev,x,nxt,v):
+  x = [a*.30+b*.4+c*.30 for a,b,c in zip(prev or x,x,nxt or x)]
+  x = [x[0]-2]+x+[x[-1]-1.6]
+  g = [x[i]*l+x[i+1]*h for i,l,h,_ in bins]
+  # Fold the real cepstrum to get a minimum-phase filter.
+  cep = fft(g+g[-2:0:-1])
+  env = fft([cep[0]/256]+[m.real/128 for m in cep[1:128]]+[cep[128]/256]+[0]*127)
+  sig = fft([a*b for a,b in zip(window,w)])
+  band = [0]
+  for i in range(1,129):
+    a,b = sig[i],sig[-i].conjugate()
+    q = bins[i][3]*v**.73
+    band.append(((a+b)*q**.5-1j*(a-b)*(1-q)**.5)*2**env[i])
+  return fft(band+[h.conjugate() for h in band[-2:0:-1]])
+
+def speak(text):
+  """Return signed 16-bit little-endian mono PCM at 16 kHz."""
+  z,phase,step = 123,0,1
+  w,y = [0j]*128,[0.]*256
+  buf = []
+  out = bytearray()
+  for f,v,x,r in frames(text):
+    buf = (buf+[(f,v,x,r)])[-4:]
+    # Pack pulses and noise into the real and imaginary channels.
+    for _ in range(80):
+      z = z*48271%2147483647
+      w.append((z/1073741824-1)*1.73205j)
+      phase += f/16000
+      if phase>=step:
+        phase -= step
+        step = 1+.008*(z/1073741824-1)
+        t = phase*16000/f
+        a = (16000/f)**.5*(.90+.20*z/2147483648)
+        w[-1] += a*(1-t)
+        w[-2] += a*t
+    if len(buf)<3: continue
+    _,v,x,r = buf[-3]
+    if x:
+      cur = filter_frame(w,buf[0][2],x,buf[-2][2],v)
+      for i,a in enumerate(window): y[i] += a*cur[-i].real*r*80/256**2
+    for a in y[:80]:
+      a *= 1.74
+      a = min(.995,max(-.995,a/(1+.18*a*a)))
+      out.extend(int(a*31700).to_bytes(2,'little',signed=True))
+    y = y[80:]+[0.]*80
+    w = w[80:]
+  return bytes(out)
