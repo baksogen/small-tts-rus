@@ -1,4 +1,5 @@
 """Encode the four integer matrices as Python literals using base-92 rANS."""
+
 from pathlib import Path
 import numpy as np
 
@@ -12,14 +13,17 @@ def encode(weights):
     if tuple(w.shape for w in weights) != SHAPES:
         raise ValueError("unexpected model dimensions")
     values = np.concatenate([w.ravel() for w in weights])
-    if not np.issubdtype(values.dtype, np.integer) or np.abs(values.astype(int)).max() > 31:
+    if (
+        not np.issubdtype(values.dtype, np.integer)
+        or np.abs(values.astype(int)).max() > 31
+    ):
         raise ValueError("expected integer weights in [-31, 31]")
     symbols = values.astype(int) + 31
     counts = np.bincount(symbols, minlength=63)
     # Reserve one slot per symbol, then distribute leftover slots by remainder.
     target = 1 + counts * (TOTAL - len(counts)) / counts.sum()
     freq = target.astype(int)
-    freq[np.argsort(freq - target)[:TOTAL - freq.sum()]] += 1
+    freq[np.argsort(freq - target)[: TOTAL - freq.sum()]] += 1
     start = freq.cumsum() - freq
     state = 1 << 24
     digits = []
@@ -38,5 +42,5 @@ def encode(weights):
     while state:
         state = emit(state)
     data = "".join(reversed(digits))
-    chunks = [f' b"{data[i:i+120]}"' for i in range(0, len(data), 120)]
+    chunks = [f' b"{data[i : i + 120]}"' for i in range(0, len(data), 120)]
     return "A,U,O,H = unpack(\n" + "\n".join(chunks) + ",\n " + str(freq.tolist()) + ")"

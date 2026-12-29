@@ -428,3 +428,26 @@ def speak(text):
     y = y[80:]+[0.]*80
     w = w[80:]
   return bytes(out)
+
+def save(pcm):
+  def u32(n): return n.to_bytes(4,'little')
+  header = (b'RIFF'+u32(len(pcm)+36)+b'WAVEfmt '+u32(16)+b'\x01\0\x01\0'
+            +u32(16000)+u32(32000)+b'\x02\0\x10\0data'+u32(len(pcm)))
+  i = 0
+  while True:
+    name = 'voice'+(str(i) if i else '')+'.wav'
+    try:
+      with open(name,'xb') as f:
+        f.write(header)
+        f.write(pcm)
+      return name
+    except FileExistsError:
+      i += 1
+
+if __name__=='__main__':
+  try:
+    with open(0,'rb',closefd=False) as stdin:
+      text = input('> ') if stdin.isatty() else stdin.read().decode()
+    print(save(speak(text)))
+  except (ValueError,EOFError) as error:
+    raise SystemExit(str(error) or 'expected English text or digits')
