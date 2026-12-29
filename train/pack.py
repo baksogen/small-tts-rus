@@ -1,6 +1,7 @@
 """Encode the four integer matrices as Python literals using base-92 rANS."""
 
 from pathlib import Path
+
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
