@@ -45,3 +45,38 @@ def encode(weights):
     data = "".join(reversed(digits))
     chunks = [f' b"{data[i : i + 120]}"' for i in range(0, len(data), 120)]
     return "A,U,O,H = unpack(\n" + "\n".join(chunks) + ",\n " + str(freq.tolist()) + ")"
+
+
+def export():
+    import ast
+
+    from tts import unpack
+
+    build = ROOT / "build"
+    with np.load(build / "weights.npz") as saved:
+        weights = [saved[key] for key in "AUOH"]
+    assignment = encode(weights)
+    args = ast.parse(assignment).body[0].value.args
+    decoded = unpack(*(ast.literal_eval(arg) for arg in args))
+    for matrix, expected in zip(decoded, weights, strict=True):
+        np.testing.assert_array_equal(matrix, expected)
+
+    # Replace only the weight assignment. Leave the checked-in file alone.
+    source = (ROOT / "tts.py").read_text()
+    (node,) = (
+        stmt
+        for stmt in ast.parse(source).body
+        if isinstance(stmt, ast.Assign)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Name)
+        and stmt.value.func.id == "unpack"
+    )
+    lines = source.splitlines(keepends=True)
+    lines[node.lineno - 1 : node.end_lineno] = [assignment + "\n"]
+    output = build / "tts.py"
+    output.write_text("".join(lines))
+    print(output.name, output.stat().st_size, "bytes")
+
+
+if __name__ == "__main__":
+    export()
