@@ -7180,13 +7180,44 @@ def phrase(ws, punc):
             i += 1
 
 
+_SMOOTH_KERNEL = (
+    6.691628957263553e-05, 0.0004363490205067883, 0.002215963172596555,
+    0.00876430436278587, 0.026995957967298846, 0.06475993660472744,
+    0.12098748976534904, 0.17603575888479037, 0.199474647864745,
+    0.17603575888479037, 0.12098748976534904, 0.06475993660472744,
+    0.026995957967298846, 0.00876430436278587, 0.002215963172596555,
+    0.0004363490205067883, 6.691628957263553e-05,
+)
+
+
+def _smooth_frames(frs):
+    n = len(frs)
+    if n < 2:
+        return frs
+    out = []
+    for i in range(n):
+        acc = [0.0] * 40
+        for k, wk in enumerate(_SMOOTH_KERNEL):
+            j = i + k - 8
+            if j < 0:
+                j = 0
+            elif j >= n:
+                j = n - 1
+            xj = frs[j][2]
+            for b in range(40):
+                acc[b] += wk * xj[b]
+        f = frs[i]
+        out.append((f[0], f[1], acc, f[3]))
+    return out
+
+
 def frames(text):
     pause = (183, 0, None, 0)
     yield from [pause] * 20
     found = False
     for ws, punc in phrases(text):
         found = True
-        yield from phrase(ws, punc)
+        yield from _smooth_frames(list(phrase(ws, punc)))
         yield from [pause] * (31 if punc in ",;:" else 57)
     if not found:
         raise ValueError("expected Russian text or digits")
@@ -7213,10 +7244,6 @@ def _en_plan(ws, punc):
         h = [tanh((x + y + z + dot(g, t)) / 16) for x, y, z, *t in zip(HE[c], HE[41 + l], HE[82 + r], *HE[123:-3])]
         logdur, a, u = [dot(h, k) / 16 for k in HE[-3:]]
         n = max(7, min(47, round(16 * 2 ** (logdur / 1.7) * (1 - .14 * weak) + 1.5)))
-        if EN_P[c] == 'v':
-            n += 4
-        if EN_P[c] == 't':
-            n = max(8, round(n * .77))
         spans.append((l, c, r, b, e, s, n, weak))
         if peak and not weak:
             beats.append((len(pitch) + n * .47, (1j ** (j * 1.38)).real))
@@ -7239,54 +7266,19 @@ def _en_predict(l, c, r, b, e, s, d, t):
     return [dot(row, h) * 1.7 / 15 for row in OE]
 
 
-EN_EQ = [-120,-95,-64,-34,-4,17,33,50,66,77,84,93,102,109,112,113,116,118,119,119,
-         121,124,126,129,135,140,145,149,148,147,146,146,146,129,102,89,69,57,48,34]
+EN_VOICELESS = set('psSktTfhB')
+EN_EQ = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+EN_GAIN = 0.454166
+EN_PITCH_REF = 120.0
 
 
 def _en_spectrum(c, t, s, out):
-    v = 0 if c in 'psSktTfhB' else min(1, max(0, (out[0] / 7 + .5) * 1.14 - .066)) * .85
-    x = [a - min((i + 1) * .39 + 1.75, 6.3) + EN_EQ[i] * .0084 for i, a in enumerate(out[1:])]
-    y = x[:1] * 4 + x + x[-1:] * 4
-    gain = .95 if c in 'ptkdbgfThvD' else .15 if c in 'szSZBC' else .08 if c in 'mnlN' else 0
-    gain -= .35 * (s < 0)
-    x = [a + gain + .235 * (a - sum(y[i:i + 9]) / 9) for i, a in enumerate(x)]
-    if c in 'szS':
-        x = [a + .27 for a in x]
-    if c in 'nm':
-        v = .95
-        x = [a + (.32 if i < 4 else .28 if i > 11 else .45) for i, a in enumerate(x)]
-    if c == 'a':
-        x[4:11] = [a + b for a, b in zip(x[4:11], [-.61, -.65, -.02, .97, 1.4, .86, .28])]
-    if c == 'e':
-        x[5:8] = [a + .23 for a in x[5:8]]
-    if c in 'bdg':
-        release = max(-.5, .93 - 8 * abs(t - .78))
-        lo, hi = (.51, -.41) if c == 'd' else (-.47, .38)
-        x = [a + release + (lo if i < 5 else hi if i > 11 else 0) for i, a in enumerate(x)]
-    if c in 'pb':
-        x = [a + max(0, 1 - 5 * abs(t - .68)) * (1.2 if 5 < i < 14 else -1 if i > 17 else .38)
-             for i, a in enumerate(x)]
-    if c in 'pk':
-        x = [a + max(-.65, 1.02 - 8 * abs(t - .68)) for a in x]
-    if c == 'p':
-        x = [a + (-.6 if 3 <= i < 12 else .58) for i, a in enumerate(x)]
-    if c == 'v':
-        h = max(0, 1 - 5 * (t - .5) ** 2)
-        v = min(v, 1 - .38 * h)
-        x = [a - .28 * h if i < 6 else max(a, -5.2 - ((i - 32) / 10) ** 2 + 3.8 * (h - 1)) for i, a in enumerate(x)]
-    if c in 'Ii':
-        x = [a + (.53 if i < 5 else -.42 if i > 10 else -.3) for i, a in enumerate(x)]
-    if c == 'T':
-        x[26:] = [a + .42 for a in x[26:]]
-    if c == 't':
-        g = max(-5, -27 * abs(t - .57))
-        x[:8] = [a + .3 for a in x[:8]]
-        x[8:] = [min(a + g * .18 + .25, -1.72 + g) for a in x[8:]]
-        x[24:] = [max(a, g - 1.86 - max(0, 36 - i) * .07) for i, a in enumerate(x[24:], 24)]
+    v = 0 if c in EN_VOICELESS else min(1, max(0, (out[0] / 7 + .5) * 1.14 - .066)) * 0.85
+    x = [a - min((i + 1) * .39 + 1.75, 6.3) + EN_EQ[i] for i, a in enumerate(out[1:])]
     return v, x, (sum(4 ** a for a in x) ** .5 + .3) ** (-.15)
 
 
-EN_CONTOUR = {'?': 49.0, ',': 24.0, '!': 16.0, ';': 24.0, ':': 24.0}
+EN_CONTOUR = {'?': 25.0, ',': 14.0, '!': 38.0, ';': 14.0, ':': 14.0}
 
 
 def _en_phrase(ws, punc):
@@ -7304,12 +7296,12 @@ def _en_phrase(ws, punc):
         for k in range(n):
             t = (k + .5) / n
             left = len(pitch) - i
-            f = 179 + pitch[i] * 20 + 4 * (1j ** (i * .036)).imag
-            f += max(0, 1 - left / 69) ** 1.6 * EN_CONTOUR.get(punc, -8.0)
+            f = EN_PITCH_REF - 1 + pitch[i] * 20 + 4 * (1j ** (i * .036)).imag
+            f += max(0, 1 - left / 69) ** 1.6 * EN_CONTOUR.get(punc, 16.0)
             v, x, rms = _en_spectrum(EN_P[c], t, s, _en_predict(l, c, r, b, e, s, d, t * 2 - 1))
             rms *= .87 + .19 * (1j ** (i * .029)).imag ** 2
             rms *= (1 - .24 * weak + .094 * pitch[i] + .1 * s)
-            yield min(259, max(117, f)), v, x, rms * (1 - .55 * max(0, 1 - left / 32) ** 2)
+            yield min(300, max(60, f)), v, x, rms * (1 - .55 * max(0, 1 - left / 32) ** 2)
             i += 1
 
 
@@ -7319,7 +7311,7 @@ def en_frames(text):
     found = False
     for ws, punc in en_phrases(text):
         found = True
-        yield from _en_phrase(ws, punc)
+        yield from _smooth_frames(list(_en_phrase(ws, punc)))
         yield from [pause] * (31 if punc in ',;:' else 57)
     if not found:
         raise ValueError('expected English text or digits')
@@ -7408,7 +7400,7 @@ def speak_ru(text):
 
 def speak_en(text):
     """Return signed 16-bit little-endian mono PCM at 16 kHz for English text."""
-    return _render(en_frames(text), 1.0)
+    return _render(en_frames(text), EN_GAIN)
 
 
 def _script_lang(ch):

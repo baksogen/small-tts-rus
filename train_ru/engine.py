@@ -134,13 +134,44 @@ def phrase(ws, punc):
             i += 1
 
 
+_SMOOTH_KERNEL = (
+    6.691628957263553e-05, 0.0004363490205067883, 0.002215963172596555,
+    0.00876430436278587, 0.026995957967298846, 0.06475993660472744,
+    0.12098748976534904, 0.17603575888479037, 0.199474647864745,
+    0.17603575888479037, 0.12098748976534904, 0.06475993660472744,
+    0.026995957967298846, 0.00876430436278587, 0.002215963172596555,
+    0.0004363490205067883, 6.691628957263553e-05,
+)
+
+
+def _smooth_frames(frs):
+    n = len(frs)
+    if n < 2:
+        return frs
+    out = []
+    for i in range(n):
+        acc = [0.0] * 40
+        for k, wk in enumerate(_SMOOTH_KERNEL):
+            j = i + k - 8
+            if j < 0:
+                j = 0
+            elif j >= n:
+                j = n - 1
+            xj = frs[j][2]
+            for b in range(40):
+                acc[b] += wk * xj[b]
+        f = frs[i]
+        out.append((f[0], f[1], acc, f[3]))
+    return out
+
+
 def frames(text):
     pause = (183, 0, None, 0)
     yield from [pause] * 20
     found = False
     for ws, punc in g2p.phrases(text):
         found = True
-        yield from phrase(ws, punc)
+        yield from _smooth_frames(list(phrase(ws, punc)))
         yield from [pause] * (31 if punc in ",;:" else 57)
     if not found:
         raise ValueError("expected Russian text or digits")

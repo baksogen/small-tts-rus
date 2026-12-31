@@ -15,6 +15,7 @@ def extract_from_tts():
         "stress": None, "special": None, "stress_b64": None, "stress_suffix": None,
         "ru_b64": None, "ru_freq": None, "en_b64": None, "en_freq": None,
         "eq": None, "gain": None, "contour": None,
+        "en_eq": None, "en_gain": None, "en_contour": None, "en_pitch_ref": None,
         "en_words": None, "en_rules": None,
     }
     ru_parts, en_parts = [], []
@@ -41,6 +42,14 @@ def extract_from_tts():
             out["gain"] = ast.literal_eval(node.value)
         elif names == ["CONTOUR"]:
             out["contour"] = ast.literal_eval(node.value)
+        elif names == ["EN_EQ"]:
+            out["en_eq"] = ast.literal_eval(node.value)
+        elif names == ["EN_GAIN"]:
+            out["en_gain"] = ast.literal_eval(node.value)
+        elif names == ["EN_CONTOUR"]:
+            out["en_contour"] = ast.literal_eval(node.value)
+        elif names == ["EN_PITCH_REF"]:
+            out["en_pitch_ref"] = ast.literal_eval(node.value)
         elif names == ["EN_WORDS_SRC"]:
             out["en_words"] = ast.literal_eval(node.value)
         elif names == ["EN_RULES_SRC"]:
@@ -138,6 +147,10 @@ const OUT_GAIN = @OUT_GAIN@;
 const CONTOUR = @CONTOUR@;
 const EN_WORDS_SRC = @EN_WORDS_SRC@;
 const EN_RULES_SRC = @EN_RULES_SRC@;
+const EN_EQ = @EN_EQ@;
+const EN_GAIN = @EN_GAIN@;
+const EN_CONTOUR = @EN_CONTOUR@;
+const EN_PITCH_REF = @EN_PITCH_REF@;
 const CLITIC = new Set('и а о у во со ко по за на до не ни бы же ли то от из об при про под над без для'.split(' '));
 
 const TAG = { 'п': 'p', 'б': 'b', 'т': 't', 'д': 'd', 'к': 'k', 'г': 'g', 'ф': 'f', 'в': 'v',
@@ -742,6 +755,25 @@ function phrase(ws, punc) {
   return frames;
 }
 
+const SMOOTH_KERNEL = [6.691628957263553e-05,0.0004363490205067883,0.002215963172596555,0.00876430436278587,0.026995957967298846,0.06475993660472744,0.12098748976534904,0.17603575888479037,0.199474647864745,0.17603575888479037,0.12098748976534904,0.06475993660472744,0.026995957967298846,0.00876430436278587,0.002215963172596555,0.0004363490205067883,6.691628957263553e-05];
+function smoothFrames(frs) {
+  const n = frs.length;
+  if (n < 2) return frs;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const acc = new Array(40).fill(0);
+    for (let k = 0; k < 17; k++) {
+      let j = i + k - 8;
+      if (j < 0) j = 0;
+      else if (j >= n) j = n - 1;
+      const xj = frs[j][2], wk = SMOOTH_KERNEL[k];
+      for (let b = 0; b < 40; b++) acc[b] += wk * xj[b];
+    }
+    const f = frs[i];
+    out.push([f[0], f[1], acc, f[3]]);
+  }
+  return out;
+}
 function frames(text) {
   const pause = [183, 0, null, 0];
   const out = [];
@@ -749,7 +781,7 @@ function frames(text) {
   let found = false;
   for (const [ws, punc] of phrases(text)) {
     found = true;
-    out.push(...phrase(ws, punc));
+    out.push(...smoothFrames(phrase(ws, punc)));
     const np = ',;:'.includes(punc) ? 31 : 57;
     for (let k = 0; k < np; k++) out.push(pause);
   }
@@ -1031,8 +1063,6 @@ function enPlan(ws, punc) {
     const a = dot(h, HE[HE.length - 2]) / 16;
     const u = dot(h, HE[HE.length - 1]) / 16;
     let n = Math.max(7, Math.min(47, pyRound(16 * Math.pow(2, logdur / 1.7) * (1 - 0.14 * weak) + 1.5)));
-    if (EN_P[c] === 'v') n += 4;
-    if (EN_P[c] === 't') n = Math.max(8, pyRound(n * 0.77));
     spans.push([l, c, r, b, e, s, n, weak]);
     if (peak && !weak) beats.push([pitch.length + n * 0.47, v1jReal(j * 1.38)]);
     for (let k = 0; k < n; k++) pitch.push(a + (u - a) * ((k + 0.5) / n - 0.26) * 2);
@@ -1073,56 +1103,16 @@ function enPredict(l, c, r, b, e, s, d, t) {
   return OE.map(row => dot(row, h2) * 1.7 / 15);
 }
 
-const EN_EQ = [-120,-95,-64,-34,-4,17,33,50,66,77,84,93,102,109,112,113,116,118,119,119,
-  121,124,126,129,135,140,145,149,148,147,146,146,146,129,102,89,69,57,48,34];
-
+const EN_VOICELESS = 'psSktTfhB';
 function enSpectrum(c, t, s, out) {
-  let v = 'psSktTfhB'.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066)) * 0.85;
+  const v = EN_VOICELESS.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066)) * 0.85;
   const x = [];
-  for (let i = 0; i < 40; i++) x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + EN_EQ[i] * 0.0084);
-  const y = [x[0], x[0], x[0], x[0], ...x, x[39], x[39], x[39], x[39]];
-  let gain = 'ptkdbgfThvD'.includes(c) ? 0.95 : 'szSZBC'.includes(c) ? 0.15 : 'mnlN'.includes(c) ? 0.08 : 0;
-  if (s < 0) gain -= 0.35;
-  for (let i = 0; i < 40; i++) {
-    let sm = 0; for (let k = 0; k < 9; k++) sm += y[i + k];
-    x[i] = x[i] + gain + 0.235 * (x[i] - sm / 9);
-  }
-  if ('szS'.includes(c)) for (let i = 0; i < 40; i++) x[i] += 0.27;
-  if ('nm'.includes(c)) {
-    v = 0.95;
-    for (let i = 0; i < 40; i++) x[i] += (i < 4 ? 0.32 : i > 11 ? 0.28 : 0.45);
-  }
-  if (c === 'a') { const D = [-0.61, -0.65, -0.02, 0.97, 1.4, 0.86, 0.28]; for (let i = 0; i < 7; i++) x[4 + i] += D[i]; }
-  if (c === 'e') for (let i = 5; i < 8; i++) x[i] += 0.23;
-  if ('bdg'.includes(c)) {
-    const release = Math.max(-0.5, 0.93 - 8 * Math.abs(t - 0.78));
-    const lo = c === 'd' ? 0.51 : -0.47, hi = c === 'd' ? -0.41 : 0.38;
-    for (let i = 0; i < 40; i++) x[i] += release + (i < 5 ? lo : i > 11 ? hi : 0);
-  }
-  if ('pb'.includes(c)) {
-    for (let i = 0; i < 40; i++) x[i] += Math.max(0, 1 - 5 * Math.abs(t - 0.68)) * (i > 5 && i < 14 ? 1.2 : i > 17 ? -1 : 0.38);
-  }
-  if ('pk'.includes(c)) for (let i = 0; i < 40; i++) x[i] += Math.max(-0.65, 1.02 - 8 * Math.abs(t - 0.68));
-  if (c === 'p') for (let i = 0; i < 40; i++) x[i] += (i >= 3 && i < 12 ? -0.6 : 0.58);
-  if (c === 'v') {
-    const h = Math.max(0, 1 - 5 * Math.pow(t - 0.5, 2));
-    v = Math.min(v, 1 - 0.38 * h);
-    for (let i = 0; i < 40; i++) x[i] = i < 6 ? x[i] - 0.28 * h : Math.max(x[i], -5.2 - Math.pow((i - 32) / 10, 2) + 3.8 * (h - 1));
-  }
-  if ('Ii'.includes(c)) for (let i = 0; i < 40; i++) x[i] += (i < 5 ? 0.53 : i > 10 ? -0.42 : -0.3);
-  if (c === 'T') for (let i = 26; i < 40; i++) x[i] += 0.42;
-  if (c === 't') {
-    const g = Math.max(-5, -27 * Math.abs(t - 0.57));
-    for (let i = 0; i < 8; i++) x[i] += 0.3;
-    for (let i = 8; i < 40; i++) x[i] = Math.min(x[i] + g * 0.18 + 0.25, -1.72 + g);
-    for (let i = 24; i < 40; i++) x[i] = Math.max(x[i], g - 1.86 - Math.max(0, 36 - i) * 0.07);
-  }
+  for (let i = 0; i < 40; i++) x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + EN_EQ[i]);
   let sum = 0;
   for (const a of x) sum += Math.pow(4, a);
   return [v, x, Math.pow(Math.sqrt(sum) + 0.3, -0.15)];
 }
 
-const EN_CONTOUR = { '?': 49.0, ',': 24.0, '!': 16.0, ';': 24.0, ':': 24.0 };
 function enPhrase(ws, punc) {
   const [spans, pitch] = enPlan(ws, punc);
   const frames = [];
@@ -1136,14 +1126,14 @@ function enPhrase(ws, punc) {
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n;
       const left = pitch.length - i;
-      let f = 179 + pitch[i] * 20 + 4 * v1jImag(i * 0.036);
-      f += Math.pow(Math.max(0, 1 - left / 69), 1.6) * (EN_CONTOUR[punc] !== undefined ? EN_CONTOUR[punc] : -8.0);
+      let f = EN_PITCH_REF - 1 + pitch[i] * 20 + 4 * v1jImag(i * 0.036);
+      f += Math.pow(Math.max(0, 1 - left / 69), 1.6) * (EN_CONTOUR[punc] !== undefined ? EN_CONTOUR[punc] : 16.0);
       const [v, x, rms0] = enSpectrum(EN_P[c], t, s, enPredict(l, c, r, b, e, s, d, t * 2 - 1));
       let rms = rms0;
       const si = v1jImag(i * 0.029);
       rms *= 0.87 + 0.19 * si * si;
       rms *= 1 - 0.24 * weak + 0.094 * pitch[i] + 0.1 * s;
-      frames.push([Math.min(259, Math.max(117, f)), v, x, rms * (1 - 0.55 * Math.pow(Math.max(0, 1 - left / 32), 2))]);
+      frames.push([Math.min(300, Math.max(60, f)), v, x, rms * (1 - 0.55 * Math.pow(Math.max(0, 1 - left / 32), 2))]);
       i += 1;
     }
   }
@@ -1157,7 +1147,7 @@ function enFrames(text) {
   let found = false;
   for (const [ws, punc] of enPhrases(text)) {
     found = true;
-    out.push(...enPhrase(ws, punc));
+    out.push(...smoothFrames(enPhrase(ws, punc)));
     const np = ',;:'.includes(punc) ? 31 : 57;
     for (let k = 0; k < np; k++) out.push(pause);
   }
@@ -1213,7 +1203,7 @@ function speakRussianSamples(text) {
   return renderSamples(frames(text), OUT_GAIN);
 }
 function speakEnglishSamples(text) {
-  return renderSamples(enFrames(text), 1.0);
+  return renderSamples(enFrames(text), EN_GAIN);
 }
 
 function scriptLang(ch) {
@@ -1401,7 +1391,7 @@ if (typeof document !== 'undefined') {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, speakRussianSamples, speakEnglishSamples, splitSegments, enPhrases, enPhones, enRead, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, AE, UE, OE, HE, STRESS, SPECIAL, EQ, OUT_GAIN, CONTOUR, EN_EQ, EN_CONTOUR };
+  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, speakRussianSamples, speakEnglishSamples, splitSegments, enPhrases, enPhones, enRead, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, AE, UE, OE, HE, STRESS, SPECIAL, EQ, OUT_GAIN, CONTOUR, EN_EQ, EN_GAIN, EN_CONTOUR, EN_PITCH_REF };
 }
 </script>
 </body>
@@ -1426,6 +1416,10 @@ def main():
         .replace("@CONTOUR@", json.dumps(d["contour"]))
         .replace("@EN_WORDS_SRC@", json.dumps(d["en_words"], ensure_ascii=False))
         .replace("@EN_RULES_SRC@", json.dumps(d["en_rules"], ensure_ascii=False))
+        .replace("@EN_EQ@", json.dumps(d["en_eq"]))
+        .replace("@EN_GAIN@", repr(d["en_gain"]))
+        .replace("@EN_CONTOUR@", json.dumps(d["en_contour"]))
+        .replace("@EN_PITCH_REF@", repr(d["en_pitch_ref"]))
     )
     out = ROOT / "tts_ru.html"
     out.write_text(html, encoding="utf-8")
