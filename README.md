@@ -16,6 +16,8 @@ From Python, `tts.speak("Hello.")` returns raw 16 kHz mono PCM, signed
 16-bit little-endian. The whole recording stays in memory, so split long
 texts into paragraphs.
 
+Try the Russian voice in your browser: [tts_ru.html](https://baksogen.github.io/small-tts-rus/tts_ru.html).
+
 ## How it works
 
 A small dictionary and spelling rules turn words into sounds. One network
