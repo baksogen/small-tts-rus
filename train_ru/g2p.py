@@ -13,8 +13,10 @@ letters of the input word, used to map character-level forced alignment spans
 to phone durations.
 """
 
+import base64
 import difflib
 import pathlib
+import re
 
 # --- Phoneme alphabet (46 symbols) ---
 _VOWELS_P = "aA@oueiIy"
@@ -40,6 +42,9 @@ NO_OGO = set("много строго долго дорого немного у�
 WEAK = set(
     "в во на с со к ко по о об обо от ото до из изо за у при про под подо над без безо "
     "для и а но да не ни бы б же ж ли ль то как".split()
+)
+CLITIC = set(
+    "и а о у во со ко по за на до не ни бы же ли то от из об при про под над без для".split()
 )
 PROCLITICS = set("в во с со к ко об от из под над без через перед".split())
 WH_WORDS = set(
@@ -92,13 +97,66 @@ if STRESS_FILE.exists():
                 pass
 
 
+STRESS_ALPHABET = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
+_BIG_STRESS = None
+_SUFFIX_STRESS = None
+
+
+def _load_stress_tables():
+    global _BIG_STRESS, _SUFFIX_STRESS
+    if _BIG_STRESS is not None:
+        return
+    data = base64.b64decode((pathlib.Path(__file__).resolve().parent / "data" / "stress_dict.b64").read_text(encoding="ascii").replace("\n", ""))
+    count = int.from_bytes(data[:4], "big")
+    pos = 4
+    buf = 0
+    nbits = 0
+
+    def get(n):
+        nonlocal pos, buf, nbits
+        while nbits < n:
+            buf = (buf << 8) | data[pos]
+            pos += 1
+            nbits += 8
+        nbits -= n
+        v = (buf >> nbits) & ((1 << n) - 1)
+        buf &= (1 << nbits) - 1
+        return v
+
+    table = {}
+    prev = ""
+    alpha = STRESS_ALPHABET
+    for _ in range(count):
+        plen = get(6)
+        slen = get(6)
+        st = get(5)
+        chars = []
+        for _ in range(slen):
+            chars.append(alpha[get(5)])
+        w = prev[:plen] + "".join(chars)
+        table[w] = st
+        prev = w
+    _BIG_STRESS = table
+    suf = {}
+    for ln in (pathlib.Path(__file__).resolve().parent / "data" / "stress_suffix.txt").read_text(encoding="utf-8").splitlines():
+        if "\t" in ln:
+            s, b = ln.split("\t", 1)
+            suf[s] = int(b)
+    _SUFFIX_STRESS = suf
+
+
 def lookup_stress(w):
     """Return 0-based vowel index for a clean lowercase word, or None."""
     if "ё" in w:
         return sum(1 for c in w[: w.index("ё")] if c in VOWELS)
+    _load_stress_tables()
+    w2 = w.replace("ё", "е")
+    if w in _BIG_STRESS:
+        return _BIG_STRESS[w]
+    if w2 in _BIG_STRESS:
+        return _BIG_STRESS[w2]
     if w in STRESS:
         return STRESS[w]
-    w2 = w.replace("ё", "е")
     if w2 in STRESS:
         return STRESS[w2]
     return None
@@ -115,10 +173,16 @@ def guess_stress(w):
     st = lookup_stress(w)
     if st is not None:
         return min(st, nv - 1)
+    _load_stress_tables()
+    for k in range(min(6, len(w)), 1, -1):
+        s = w[-k:]
+        if s in _SUFFIX_STRESS:
+            back = _SUFFIX_STRESS[s]
+            return max(0, min(nv - 1, nv - 1 - back))
     # Fixed-stress suffixes (offset from end in vowels).
     for suf, back in (
         ("овать", 1), ("евать", 1), ("ировать", 3), ("ация", 2), ("яция", 2),
-        ("ение", 2), ("ание", 2), ("яние", 2), ("ость", 2), ("есть", 2),
+        ("ение", 3), ("ание", 3), ("яние", 3), ("ость", 2), ("есть", 2),
         ("изм", 1), ("ист", 1), ("истк", 2), ("ическ", 3), ("тельн", 3),
         ("овка", 2), ("евка", 2), ("атор", 2), ("ятор", 2), ("метр", 2),
         ("граф", 2), ("ура", 2), ("ажа", 2), ("ент", 1), ("ант", 1),
@@ -129,7 +193,6 @@ def guess_stress(w):
         if len(w) > len(suf) + 1 and w.endswith(suf):
             return max(0, nv - back)
     return max(0, nv - 2)
-
 
 def _extract_marked(raw):
     """Parse explicit stress marks (U+0301 or '+') -> (clean_lower, stress_idx|None)."""
@@ -239,9 +302,10 @@ def analyze_word(raw, next_first=""):
     if not w0:
         return []
     stress = explicit
+    special = w0 in SPECIAL
+    clitic = explicit is None and not special and w0 in CLITIC
 
     seq = [(ch, [idx]) for idx, ch in enumerate(w0)]
-    special = w0 in SPECIAL
     if special:
         sp = SPECIAL[w0]
         clean, sv = _parse_special_stress(sp)
@@ -251,7 +315,7 @@ def analyze_word(raw, next_first=""):
             stress = sv
         w_cur = clean
     else:
-        if stress is None:
+        if stress is None and not clitic:
             stress = guess_stress(w0)
         w_cur = w0
         # Genitive -ого/-его -> -ово/-ево (except adverbs like много, долго).
@@ -385,8 +449,8 @@ def analyze_word(raw, next_first=""):
     # Step 3: Vowel reduction (аканье & иканье) and final phone symbols.
     v_indices = [k for k, u in enumerate(units) if u[0] == "V"]
     nv = len(v_indices)
-    if nv:
-        stress = max(0, min(stress if stress is not None else 0, nv - 1))
+    if nv and stress is not None:
+        stress = max(0, min(stress, nv - 1))
         s_unit = v_indices[stress]
         pretonic_unit = v_indices[stress - 1] if stress > 0 else -1
     else:
@@ -397,7 +461,7 @@ def analyze_word(raw, next_first=""):
         if u[0] == "V":
             vc, after_soft, origins = u[1], u[2], u[3]
             is_str = k == s_unit
-            is_pre = (k == pretonic_unit) or (k == 0)
+            is_pre = (k == pretonic_unit) or (k == 0) or (clitic and nv == 1)
             is_end = k == len(units) - 1
             if is_str:
                 sym = {"а": "a", "о": "o", "у": "u", "э": "e", "и": "i"}.get(vc, "y")
@@ -559,8 +623,18 @@ def _unit_form(n, forms):
     return forms[0] if u == 1 else forms[1] if 2 <= u <= 4 else forms[2]
 
 
-def num_words(s):
-    if len(s) > 1 and s[0] == "0" or len(s) > 9:
+def _unit_form_str(s, forms):
+    r = int(s[-2:]) if len(s) >= 2 else int(s)
+    if 11 <= r <= 19:
+        return forms[2]
+    u = r % 10
+    return forms[0] if u == 1 else forms[1] if 2 <= u <= 4 else forms[2]
+
+
+def num_words(s, fem=False):
+    if not s:
+        return []
+    if (len(s) > 1 and s[0] == "0") or len(s) > 9:
         return [_N0[int(c)] for c in s]
     n = int(s)
     if n == 0:
@@ -575,14 +649,81 @@ def num_words(s):
         out.extend(_triad(th, True))
         out.append(_unit_form(th, ("тысяча", "тысячи", "тысяч")))
     if r:
-        out.extend(_triad(r, False))
+        out.extend(_triad(r, fem))
     return out
+
+
+def _ru_decimal_words(ip, fp):
+    out = num_words(ip, fem=True)
+    if not out:
+        out = ["ноль"]
+    n_last = int(ip[-1]) if ip else 0
+    out.append("целая" if n_last == 1 else "целых")
+    if len(fp) <= 3:
+        ftxt = fp.lstrip("0") or "0"
+        out.extend(num_words(ftxt, fem=True))
+        singular = fp[-1] == "1" and not fp.endswith("11")
+        if len(fp) == 1:
+            out.append("десятая" if singular else "десятых")
+        elif len(fp) == 2:
+            out.append("сотая" if singular else "сотых")
+        else:
+            out.append("тысячная" if singular else "тысячных")
+    else:
+        out.append("точка")
+        out.extend(_N0[int(c)] for c in fp)
+    return out
+
+
+def _ru_percent_words(tok):
+    neg = tok.startswith("-")
+    if neg:
+        tok = tok[1:]
+    if "." in tok or "," in tok:
+        ip, fp = re.split(r"[.,]", tok, 1)
+        out = _ru_decimal_words(ip, fp) + ["процента"]
+    else:
+        out = num_words(tok, False)
+        out.append(_unit_form_str(tok, ("процент", "процента", "процентов")))
+    if neg:
+        out = ["минус"] + out
+    return out
+
+
+def _ru_number_token(tok):
+    neg = tok.startswith("-")
+    if neg:
+        tok = tok[1:]
+    if "." in tok or "," in tok:
+        ip, fp = re.split(r"[.,]", tok, 1)
+        out = _ru_decimal_words(ip, fp)
+    else:
+        out = num_words(tok, False)
+    if neg:
+        out = ["минус"] + out
+    return out
+
+
+_RU_PCT_RE = re.compile(r"(?<![\w\d])(-?)(\d+(?:[.,]\d+)?)\s*%")
+_RU_NUM_RE = re.compile(r"(?<![\w\d])(-?)(\d+(?:[.,]\d+)?)")
+
+
+def _expand_ru_numbers(text):
+    def pct(m):
+        return " ".join(_ru_percent_words(m.group(1) + m.group(2)))
+
+    text = _RU_PCT_RE.sub(pct, text)
+
+    def num(m):
+        return " ".join(_ru_number_token(m.group(1) + m.group(2)))
+
+    return _RU_NUM_RE.sub(num, text)
 
 
 def phrases(text):
     """Split Russian text into (word_list, punctuation) phrases."""
+    text = _expand_ru_numbers(text)
     ws, w = [], ""
-    num = ""
 
     def flush_w():
         nonlocal w
@@ -593,29 +734,18 @@ def phrases(text):
                 ws.extend(w[i : i + 80] for i in range(0, len(w), 80))
             w = ""
 
-    def flush_num():
-        nonlocal num
-        if num:
-            ws.extend(num_words(num))
-            num = ""
-
     s = text.strip() + "."
     for idx, c in enumerate(s):
         cl = c.lower()
         if ("а" <= cl <= "я") or cl == "ё" or c == "\u0301" or ("a" <= cl <= "z"):
-            flush_num()
             w += c
         elif c == "+" and (w or (idx + 1 < len(s) and (s[idx + 1].lower() in VOWELS))):
-            flush_num()
             w += c
-        elif "0" <= c <= "9":
-            flush_w()
-            num += c
         elif c == "-" and w:
             flush_w()
         else:
             flush_w()
-            flush_num()
-            if ws and (c in ".,!?;:\n—–" or len(ws) > 26):
-                yield ws, ("," if c in "—–" else c)
+            if ws and (c in ".,!?;:\n—–…" or len(ws) > 26):
+                punc = "," if c in "—–" else "." if c == "…" else c
+                yield ws, punc
                 ws = []

@@ -11,31 +11,56 @@ ROOT = Path(__file__).resolve().parents[1]
 def extract_from_tts():
     src = (ROOT / "tts_ru.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
-    stress = special = None
-    eq = gain = contour = None
-    data_parts = []
-    freq = None
+    out = {
+        "stress": None, "special": None, "stress_b64": None, "stress_suffix": None,
+        "ru_b64": None, "ru_freq": None, "en_b64": None, "en_freq": None,
+        "eq": None, "gain": None, "contour": None,
+        "en_words": None, "en_rules": None,
+    }
+    ru_parts, en_parts = [], []
     for node in tree.body:
-        if isinstance(node, ast.Assign):
-            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
-            if "STRESS" in names:
-                stress = ast.literal_eval(node.value)
-            if "SPECIAL" in names:
-                special = ast.literal_eval(node.value)
-            if "EQ" in names:
-                eq = ast.literal_eval(node.value)
-            if "OUT_GAIN" in names:
-                gain = ast.literal_eval(node.value)
-            if "CONTOUR" in names:
-                contour = ast.literal_eval(node.value)
-            if isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "unpack":
-                args = node.value.args
-                for a in args[:-1]:
-                    data_parts.append(ast.literal_eval(a))
-                freq = ast.literal_eval(args[-1])
-    data = b"".join(data_parts)
-    b64 = base64.b64encode(data).decode("ascii")
-    return stress, special, b64, freq, eq, gain, contour
+        if not isinstance(node, ast.Assign):
+            continue
+        names = []
+        for t in node.targets:
+            if isinstance(t, ast.Name):
+                names.append(t.id)
+            elif isinstance(t, ast.Tuple):
+                names.extend(e.id for e in t.elts if isinstance(e, ast.Name))
+        if names == ["STRESS"]:
+            out["stress"] = ast.literal_eval(node.value)
+        elif names == ["SPECIAL"]:
+            out["special"] = ast.literal_eval(node.value)
+        elif names == ["STRESS_B64"]:
+            out["stress_b64"] = ast.literal_eval(node.value)
+        elif names == ["STRESS_SUFFIX"]:
+            out["stress_suffix"] = ast.literal_eval(node.value)
+        elif names == ["EQ"]:
+            out["eq"] = ast.literal_eval(node.value)
+        elif names == ["OUT_GAIN"]:
+            out["gain"] = ast.literal_eval(node.value)
+        elif names == ["CONTOUR"]:
+            out["contour"] = ast.literal_eval(node.value)
+        elif names == ["EN_WORDS_SRC"]:
+            out["en_words"] = ast.literal_eval(node.value)
+        elif names == ["EN_RULES_SRC"]:
+            out["en_rules"] = ast.literal_eval(node.value)
+        elif (
+            isinstance(node.value, ast.Call)
+            and getattr(node.value.func, "id", "") == "unpack"
+        ):
+            args = node.value.args
+            if names == ["A", "U", "O", "H"]:
+                for arg in args[:-1]:
+                    ru_parts.append(ast.literal_eval(arg))
+                out["ru_freq"] = ast.literal_eval(args[-1])
+            elif names == ["AE", "UE", "OE", "HE"]:
+                for arg in args[:-2]:
+                    en_parts.append(ast.literal_eval(arg))
+                out["en_freq"] = ast.literal_eval(args[-2])
+    out["ru_b64"] = base64.b64encode(b"".join(ru_parts)).decode("ascii")
+    out["en_b64"] = base64.b64encode(b"".join(en_parts)).decode("ascii")
+    return out
 
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -62,7 +87,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
 <h1>small-tts Russian</h1>
-<p class="lead">Русский синтез речи целиком в браузере: G2P, сеть (46 телефонов) и вокодер на чистом JavaScript. Без сервера и зависимостей.</p>
+<p class="lead">Русский и английский синтез речи (включая смешанные тексты) целиком в браузере: G2P, сети, вокодер и Web Audio на чистом JavaScript. Без сервера и зависимостей.</p>
 <textarea id="text" spellcheck="false">Привет, как дела?</textarea>
 <div class="row">
   <button id="speakBtn">Синтезировать и проиграть</button>
@@ -75,6 +100,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <button data-t="Ты слышишь мой голос?">Вопрос</button>
   <button data-t="Москва — столица России.">Москва</button>
   <button data-t="Я люблю читать книги.">Книги</button>
+  <button data-t="Hello, world! 50% ready?">English + %</button>
+  <button data-t="Привет, hello! Цена 50% от 100 рублей.">Mixed + %</button>
 </div>
 <footer>Работает офлайн после загрузки страницы. Модель обучена на синтетическом корпусе TeraTTS (ru_m5); это база, возможны артефакты.</footer>
 <script>
@@ -103,10 +130,15 @@ const WEAK = new Set(('в во на с со к ко по о об обо от о�
   'для и а но да не ни бы б же ж ли ль то как').split(' '));
 const PROCLITICS = new Set('в во с со к ко об от из под над без через перед'.split(' '));
 const STRESS = @STRESS@;
+const STRESS_B64 = @STRESS_B64@;
+const STRESS_SUFFIX = @STRESS_SUFFIX@;
 const SPECIAL = @SPECIAL@;
 const EQ = @EQ@;
 const OUT_GAIN = @OUT_GAIN@;
 const CONTOUR = @CONTOUR@;
+const EN_WORDS_SRC = @EN_WORDS_SRC@;
+const EN_RULES_SRC = @EN_RULES_SRC@;
+const CLITIC = new Set('и а о у во со ко по за на до не ни бы же ли то от из об при про под над без для'.split(' '));
 
 const TAG = { 'п': 'p', 'б': 'b', 'т': 't', 'д': 'd', 'к': 'k', 'г': 'g', 'ф': 'f', 'в': 'v',
   'с': 's', 'з': 'z', 'ш': 'w', 'ж': 'q', 'щ': 'W', 'х': 'x', 'ч': 'C', 'м': 'm',
@@ -133,21 +165,60 @@ function extractMarked(raw) {
   return [chars.join(''), stress];
 }
 
+const STRESS_ALPHABET = 'абвгдежзийклмнопрстуфхцчшщъыьэюя';
+let STRESS_BIG = null;
+let STRESS_SUFFIX_MAP = null;
+
+function loadStressTables() {
+  if (STRESS_BIG !== null) return;
+  const data = b64ToBytes(STRESS_B64);
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = dv.getUint32(0, false);
+  let pos = 4, buf = 0, nbits = 0;
+  function get(n) {
+    while (nbits < n) { buf = (buf << 8) | data[pos++]; nbits += 8; }
+    nbits -= n;
+    const v = (buf >>> nbits) & ((1 << n) - 1);
+    buf &= (1 << nbits) - 1;
+    return v;
+  }
+  const table = Object.create(null);
+  let prev = [];
+  for (let i = 0; i < count; i++) {
+    const plen = get(6), slen = get(6), st = get(5);
+    const chars = [];
+    for (let j = 0; j < slen; j++) chars.push(STRESS_ALPHABET[get(5)]);
+    const w = prev.slice(0, plen).concat(chars);
+    table[w.join('')] = st;
+    prev = w;
+  }
+  STRESS_BIG = table;
+  const suf = Object.create(null);
+  for (const ln of STRESS_SUFFIX.split('\n')) {
+    const k = ln.indexOf('\t');
+    if (k >= 0) suf[ln.slice(0, k)] = parseInt(ln.slice(k + 1), 10);
+  }
+  STRESS_SUFFIX_MAP = suf;
+}
+
 function lookupStress(w) {
   if (w.includes('ё')) {
     let cnt = 0; const pre = w.slice(0, w.indexOf('ё'));
     for (const c of pre) if (VOWELS.includes(c)) cnt++;
     return cnt;
   }
-  if (has(STRESS, w)) return STRESS[w];
+  loadStressTables();
   const w2 = w.replace(/ё/g, 'е');
+  if (has(STRESS_BIG, w)) return STRESS_BIG[w];
+  if (has(STRESS_BIG, w2)) return STRESS_BIG[w2];
+  if (has(STRESS, w)) return STRESS[w];
   if (has(STRESS, w2)) return STRESS[w2];
   return null;
 }
 
 const STRESS_SUFFIXES = [
   ['овать', 1], ['евать', 1], ['ировать', 3], ['ация', 2], ['яция', 2],
-  ['ение', 2], ['ание', 2], ['яние', 2], ['ость', 2], ['есть', 2],
+  ['ение', 3], ['ание', 3], ['яние', 3], ['ость', 2], ['есть', 2],
   ['изм', 1], ['ист', 1], ['истк', 2], ['ическ', 3], ['тельн', 3],
   ['овка', 2], ['евка', 2], ['атор', 2], ['ятор', 2], ['метр', 2],
   ['граф', 2], ['ура', 2], ['ажа', 2], ['ент', 1], ['ант', 1],
@@ -165,6 +236,14 @@ function guessStress(w) {
   }
   const st = lookupStress(w);
   if (st !== null) return Math.min(st, nv - 1);
+  loadStressTables();
+  for (let k = Math.min(6, w.length); k >= 2; k--) {
+    const suf = w.slice(w.length - k);
+    if (has(STRESS_SUFFIX_MAP, suf)) {
+      const back = STRESS_SUFFIX_MAP[suf];
+      return Math.max(0, Math.min(nv - 1, nv - 1 - back));
+    }
+  }
   for (const [suf, back] of STRESS_SUFFIXES) {
     if (w.length > suf.length + 1 && w.endsWith(suf)) return Math.max(0, nv - back);
   }
@@ -199,12 +278,14 @@ function analyzeWord(raw, next_first) {
   if (!w0) return [];
   let stress = stress0;
   let w;
-  if (has(SPECIAL, w0)) {
+  const special = has(SPECIAL, w0);
+  const clitic = stress === null && !special && CLITIC.has(w0);
+  if (special) {
     const [clean, sv] = parseSpecialStress(SPECIAL[w0]);
     w = clean;
     if (stress === null) stress = sv;
   } else {
-    if (stress === null) stress = guessStress(w0);
+    if (stress === null && !clitic) stress = guessStress(w0);
     w = w0;
     if (w.length > 4 && !NO_OGO.has(w) && (w.endsWith('ого') || w.endsWith('его'))) {
       w = w.slice(0, -2) + 'во';
@@ -290,8 +371,8 @@ function analyzeWord(raw, next_first) {
   for (let k = 0; k < units.length; k++) if (units[k][0] === 'V') v_indices.push(k);
   const nv = v_indices.length;
   let s_unit = -1, pretonic_unit = -1;
-  if (nv) {
-    stress = Math.max(0, Math.min(stress === null ? 0 : stress, nv - 1));
+  if (nv && stress !== null) {
+    stress = Math.max(0, Math.min(stress, nv - 1));
     s_unit = v_indices[stress];
     pretonic_unit = stress > 0 ? v_indices[stress - 1] : -1;
   }
@@ -301,7 +382,7 @@ function analyzeWord(raw, next_first) {
     if (u[0] === 'V') {
       const vc = u[1], after_soft = u[2];
       const is_str = k === s_unit;
-      const is_pre = (k === pretonic_unit) || (k === 0);
+      const is_pre = (k === pretonic_unit) || (k === 0) || (clitic && nv === 1);
       const is_end = k === units.length - 1;
       let sym;
       if (is_str) sym = has(VOWEL_SYMS, vc) ? VOWEL_SYMS[vc] : 'y';
@@ -405,22 +486,82 @@ function unitForm(n, forms) {
   const u = r % 10;
   return u === 1 ? forms[0] : (u >= 2 && u <= 4) ? forms[1] : forms[2];
 }
-function numWords(s) {
+function unitFormStr(s, forms) {
+  const r = s.length >= 2 ? parseInt(s.slice(-2), 10) : parseInt(s, 10);
+  if (r >= 11 && r <= 19) return forms[2];
+  const u = r % 10;
+  return u === 1 ? forms[0] : (u >= 2 && u <= 4) ? forms[1] : forms[2];
+}
+function numWords(s, fem) {
+  fem = !!fem;
+  if (!s) return [];
   if ((s.length > 1 && s[0] === '0') || s.length > 9) return [...s].map(c => N0[+c]);
   const n = parseInt(s, 10);
   if (n === 0) return ['ноль'];
   const out = [];
   let m = Math.floor(n / 1000000), r = n % 1000000;
-  let th = Math.floor(r / 1000); r = r % 1000;
+  const th = Math.floor(r / 1000); r = r % 1000;
   if (m) { out.push(...triad(m, false)); out.push(unitForm(m, ['миллион', 'миллиона', 'миллионов'])); }
   if (th) { out.push(...triad(th, true)); out.push(unitForm(th, ['тысяча', 'тысячи', 'тысяч'])); }
-  if (r) out.push(...triad(r, false));
+  if (r) out.push(...triad(r, fem));
   return out;
+}
+function ruDecimalWords(ip, fp) {
+  let out = numWords(ip, true);
+  if (!out.length) out = ['ноль'];
+  const nLast = ip ? +ip[ip.length - 1] : 0;
+  out.push(nLast === 1 ? 'целая' : 'целых');
+  if (fp.length <= 3) {
+    const ftxt = fp.replace(/^0+/, '') || '0';
+    out.push(...numWords(ftxt, true));
+    const singular = fp[fp.length - 1] === '1' && !fp.endsWith('11');
+    if (fp.length === 1) out.push(singular ? 'десятая' : 'десятых');
+    else if (fp.length === 2) out.push(singular ? 'сотая' : 'сотых');
+    else out.push(singular ? 'тысячная' : 'тысячных');
+  } else {
+    out.push('точка');
+    for (const c of fp) out.push(N0[+c]);
+  }
+  return out;
+}
+function ruPercentWords(tok) {
+  let neg = tok.startsWith('-');
+  if (neg) tok = tok.slice(1);
+  let out;
+  if (tok.includes('.') || tok.includes(',')) {
+    const p = tok.split(/[.,]/);
+    out = ruDecimalWords(p[0], p[1]).concat(['процента']);
+  } else {
+    out = numWords(tok, false);
+    out.push(unitFormStr(tok, ['процент', 'процента', 'процентов']));
+  }
+  if (neg) out = ['минус', ...out];
+  return out;
+}
+function ruNumberToken(tok) {
+  let neg = tok.startsWith('-');
+  if (neg) tok = tok.slice(1);
+  let out;
+  if (tok.includes('.') || tok.includes(',')) {
+    const p = tok.split(/[.,]/);
+    out = ruDecimalWords(p[0], p[1]);
+  } else {
+    out = numWords(tok, false);
+  }
+  if (neg) out = ['минус', ...out];
+  return out;
+}
+const RU_PCT_RE = /(?<![\p{L}\p{N}_])(-?)(\d+(?:[.,]\d+)?)\s*%/gu;
+const RU_NUM_RE = /(?<![\p{L}\p{N}_])(-?)(\d+(?:[.,]\d+)?)/gu;
+function expandRuNumbers(text) {
+  text = text.replace(RU_PCT_RE, (m, neg, num) => ruPercentWords(neg + num).join(' '));
+  return text.replace(RU_NUM_RE, (m, neg, num) => ruNumberToken(neg + num).join(' '));
 }
 
 function phrases(text) {
+  text = expandRuNumbers(text);
   const result = [];
-  let ws = [], w = '', num = '';
+  let ws = [], w = '';
   const flush_w = () => {
     if (w) {
       if (/[a-z]/.test(w.toLowerCase())) w = translit(w.toLowerCase());
@@ -428,20 +569,19 @@ function phrases(text) {
       w = '';
     }
   };
-  const flush_num = () => { if (num) { ws.push(...numWords(num)); num = ''; } };
   const s = text.trim() + '.';
   for (let idx = 0; idx < s.length; idx++) {
     const c = s[idx], cl = c.toLowerCase();
     if ((cl >= 'а' && cl <= 'я') || cl === 'ё' || c === '\u0301' || (cl >= 'a' && cl <= 'z')) {
-      flush_num(); w += c;
+      w += c;
     } else if (c === '+' && (w || (idx + 1 < s.length && VOWELS.includes(s[idx + 1].toLowerCase())))) {
-      flush_num(); w += c;
-    } else if (c >= '0' && c <= '9') { flush_w(); num += c; }
-    else if (c === '-' && w) { flush_w(); }
+      w += c;
+    } else if (c === '-' && w) { flush_w(); }
     else {
-      flush_w(); flush_num();
-      if (ws.length && ('. ,!?;:\n—–'.replace(' ', '').includes(c) || ws.length > 26)) {
-        result.push([ws.slice(), (c === '—' || c === '–') ? ',' : c]);
+      flush_w();
+      if (ws.length && ('.,!?;:\n—–…'.includes(c) || ws.length > 26)) {
+        const punc = (c === '—' || c === '–') ? ',' : (c === '…' ? '.' : c);
+        result.push([ws.slice(), punc]);
         ws = [];
       }
     }
@@ -450,15 +590,18 @@ function phrases(text) {
 }
 
 // ===================== weights (base-92 rANS) =====================
-const PACKED_B64 = "@PACKED_B64@";
+const PACKED_B64 = @PACKED_B64@;
 const PACKED_FREQ = @PACKED_FREQ@;
+const EN_B64 = @EN_B64@;
+const EN_FREQ = @EN_FREQ@;
 function b64ToBytes(b64) {
-  const bin = atob(b64);
+  const bin = atob(b64.replace(/\s+/g, ''));
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
-function unpack(data, freq) {
+function unpack(data, freq, shapes) {
+  shapes = shapes || [[235, 44], [40, 44], [41, 40], [156, 18]];
   const lut = [];
   for (let i = 0; i < freq.length; i++) {
     const n = freq[i];
@@ -480,10 +623,10 @@ function unpack(data, freq) {
     }
     return out;
   }
-  const shapes = [[235, 44], [40, 44], [41, 40], [156, 18]];
   return shapes.map(([m, nn]) => { const mat = []; for (let r = 0; r < m; r++) mat.push(row(nn)); return mat; });
 }
 const [A, U, O, H] = unpack(b64ToBytes(PACKED_B64), PACKED_FREQ);
+const [AE, UE, OE, HE] = unpack(b64ToBytes(EN_B64), EN_FREQ, [[210, 44], [40, 44], [41, 40], [141, 18]]);
 
 // ===================== synthesis engine =====================
 function dot(x, y) { let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * y[i]; return s; }
@@ -561,7 +704,7 @@ function predict(l, c, r, b, e, s, d, t) {
 
 const VOICELESS = 'ptkfswcxPTKFSXCW';
 function spectrum(c, t, s, out) {
-  const v = VOICELESS.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066));
+  const v = VOICELESS.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066)) * 0.85;
   const x = [];
   for (let i = 0; i < 40; i++) {
     x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + EQ[i]);
@@ -701,14 +844,335 @@ function filterFrame(w, prev, x, nxt, v) {
   return fft(full);
 }
 
-function speakSamples(text) {
+
+// ===================== English engine (from tts.py) =====================
+const EN_WORDS = (() => {
+  const o = Object.create(null);
+  for (const pair of EN_WORDS_SRC.split(/\s+/)) {
+    if (!pair) continue;
+    const k = pair.indexOf(':');
+    if (k >= 0) o[pair.slice(0, k)] = pair.slice(k + 1);
+  }
+  return o;
+})();
+const EN_RULES = (() => {
+  const o = Object.create(null);
+  for (const pair of EN_RULES_SRC.split(/\s+/)) {
+    if (!pair) continue;
+    const k = pair.indexOf(':');
+    if (k >= 0) o[pair.slice(0, k)] = pair.slice(k + 1);
+  }
+  return o;
+})();
+const EN_P = ' iIeaAOoUuV@REywrlmnNszSZfvTDhpbtdkgYWQBC';
+const EN_V = 'iIeaAOoUuV@REYWQ';
+
+function enRead(w) {
+  if (has(EN_WORDS, w)) return EN_WORDS[w];
+  if (w.endsWith('s') && (has(EN_WORDS, w.slice(0, -1)) || (w.length > 4 && (w.endsWith('es') || w.endsWith('ings'))
+      && !(w.endsWith('ches') || w.endsWith('shes') || w.endsWith('xes') || w.endsWith('sses') || w.endsWith('zes'))))) {
+    const p = enRead(w.slice(0, -1));
+    return p + ('ptkfT'.includes(p[p.length - 1]) ? 's' : 'szSZBC'.includes(p[p.length - 1]) ? 'Iz' : 'z');
+  }
+  if (w.length > 4 && w.endsWith('ing')) {
+    const r = w.slice(0, -3);
+    if (has(EN_WORDS, r) || r.endsWith('y')) return enRead(r) + 'IN';
+    if (has(EN_WORDS, r + 'e') || ('vnz'.includes(r[r.length - 1]) && 'io'.includes(r[r.length - 2]))) return enRead(r + 'e') + 'IN';
+  }
+  if (w.length > 4 && w.endsWith('ed') && !'aeiouy'.includes(w[w.length - 3])) {
+    const r = w.slice(0, -2);
+    const p = enRead(has(EN_WORDS, r + 'e') ? r + 'e' : r);
+    return p + ('td'.includes(p[p.length - 1]) ? 'Id' : 'pkfsSTB'.includes(p[p.length - 1]) ? 't' : 'd');
+  }
+  let out = '';
+  w = w + '_';
+  while (w.length > 1) {
+    const a = w[0], b = w[1] || ' ', c = w[2] || ' ', d = w[3] || ' ';
+    let n = 1;
+    for (const k of [4, 3, 2]) { if (w.slice(0, k) in EN_RULES) { n = k; break; } }
+    const prev = out.slice(-1);
+    const seen = [...out].some(v => EN_V.includes(v));
+    let p;
+    if (n > 1) p = EN_RULES[w.slice(0, n)];
+    else if ('aeiou'.includes(a) && b && !'aeiouywx'.includes(b) && ((c === 'e' && '_ds'.includes(d)) || (c === 'y' && d === '_') || w.slice(1, 5) === 'tion')) {
+      p = ['E', 'i', 'Y', 'o', 'yu']['aeiou'.indexOf(a)];
+    } else if ('cg'.includes(a) && 'eiy'.includes(b)) p = a === 'c' ? 's' : 'C';
+    else if (a === 'e' && 'sd'.includes(b) && c === '_' && seen) p = ('szSBCZ'.includes(prev) && b === 's' || 'td'.includes(prev) && b === 'd') ? 'I' : '';
+    else if (w === 's_' && (EN_V + 'ndgbvylmrN').includes(prev)) p = 'z';
+    else if (a === 'y' && b && !'aeiou_'.includes(b)) p = 'I';
+    else if (w === 'y_') p = seen ? 'i' : 'Y';
+    else if (w === 'le_' && !(EN_V + 'y').includes(prev)) p = '@l';
+    else { p = has(EN_RULES, a) ? EN_RULES[a] : a; if (a === b) n++; }
+    out += p;
+    w = w.slice(n);
+  }
+  return out;
+}
+
+const EN_SPECIAL_STRESS = 'computer about before hello believe remember behind connection without today together tomorrow tonight example around because begin repeat above'.split(' ');
+const EN_WEAK = new Set('a an the of and or to as is it on at in with for by are has that can will was from be do could would should were'.split(' '));
+function enPhones(ws) {
+  const result = [];
+  for (let j = 0; j < ws.length; j++) {
+    const w = ws[j];
+    const p = enRead(w);
+    const vs = [];
+    for (let i = 0; i < p.length; i++) if (EN_V.includes(p[i])) vs.push(i);
+    let k = 0;
+    if (vs.length) {
+      k = vs.find(i => p[i] !== '@');
+      if (k === undefined) k = vs[0];
+    }
+    if (vs.length > 1 && EN_SPECIAL_STRESS.includes(w)) k = vs[1];
+    const weak = EN_WEAK.has(w);
+    for (let i = 0; i < p.length; i++) {
+      const dist = x => Math.abs(x - i) + 0.3 * (x < i);
+      const stress = Math.abs(k - i) <= 2 && p[k] !== '@' && vs.slice(0, 4).every(x => dist(x) >= dist(k));
+      result.push([EN_P.indexOf(p[i]), (i === 0 ? 1 : 0) - 0.5, (i + 1 === p.length ? 1 : 0) - 0.5,
+        (stress ? 1 : 0) - 0.5, j === ws.length - 1 ? 1 : 0, weak ? 1 : 0, i === k ? 1 : 0, j]);
+    }
+  }
+  return result;
+}
+
+const EN_ONES = 'zero one two three four five six seven eight nine'.split(' ');
+const EN_TEENS = 'ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const EN_TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const EN_SCALES = [[1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million'], [1e3, 'thousand']];
+function enUnder1000(n) {
+  const out = [];
+  const h = Math.floor(n / 100), r = n % 100;
+  if (h) out.push(EN_ONES[h] + ' hundred');
+  if (r >= 10 && r < 20) out.push(EN_TEENS[r - 10]);
+  else {
+    const t = Math.floor(r / 10), u = r % 10;
+    if (t >= 2) out.push(EN_TENS[t]);
+    if (u) out.push(EN_ONES[u]);
+  }
+  return out;
+}
+function enIntWords(n) {
+  if (n === 0) return ['zero'];
+  const out = [];
+  for (const [scale, name] of EN_SCALES) {
+    if (n >= scale) {
+      const q = Math.floor(n / scale); n = n % scale;
+      out.push(...enIntWords(q));
+      out.push(name);
+    }
+  }
+  if (n) out.push(...enUnder1000(n));
+  return out;
+}
+function enNumberToken(tok) {
+  let neg = tok.startsWith('-');
+  if (neg) tok = tok.slice(1);
+  let out;
+  if (tok.includes('.') || tok.includes(',')) {
+    const p = tok.split(/[.,]/);
+    const ip = p[0], fp = p[1];
+    if (ip.length > 1 && ip[0] === '0') out = [...ip].map(c => EN_ONES[+c]);
+    else out = enIntWords(parseInt(ip, 10));
+    out.push('point');
+    for (const c of fp) out.push(EN_ONES[+c]);
+  } else if ((tok.length > 1 && tok[0] === '0') || tok.length > 12) {
+    out = [...tok].map(c => EN_ONES[+c]);
+  } else {
+    out = enIntWords(parseInt(tok, 10));
+  }
+  if (neg) out = ['minus', ...out];
+  return out;
+}
+const EN_PCT_RE = /(?<![\p{L}\p{N}_])(-?)(\d+(?:[.,]\d+)?)\s*%/gu;
+const EN_NUM_RE = /(?<![\p{L}\p{N}_])(-?)(\d+(?:[.,]\d+)?)/gu;
+function expandEnNumbers(text) {
+  text = text.replace(EN_PCT_RE, (m, neg, num) => enNumberToken(neg + num).concat(['percent']).join(' '));
+  return text.replace(EN_NUM_RE, (m, neg, num) => enNumberToken(neg + num).join(' '));
+}
+function enPhrases(text) {
+  text = expandEnNumbers(text);
+  const result = [];
+  let ws = [], w = '';
+  const s = text.toLowerCase().trim() + '.';
+  for (let idx = 0; idx < s.length; idx++) {
+    const c = s[idx];
+    if (c >= 'a' && c <= 'z') w += c;
+    else if (c !== "'" && c !== '’') {
+      if (w) { for (let i = 0; i < w.length; i += 80) ws.push(w.slice(i, i + 80)); w = ''; }
+      if (ws.length && ('.,!?;:\n—–…'.includes(c) || ws.length > 28)) {
+        const punc = (c === '—' || c === '–') ? ',' : (c === '…' ? '.' : c);
+        result.push([ws.slice(), punc]);
+        ws = [];
+      }
+    }
+  }
+  return result;
+}
+
+function enPlan(ws, punc) {
+  const ps = enPhones(ws);
+  const spans = [], pitch = [], beats = [];
+  for (let i = 0; i < ps.length; i++) {
+    const [c, b, e, s, last, weak, peak, j] = ps[i];
+    const l = i ? ps[i - 1][0] : 0;
+    const d = ps.length - 1 - i;
+    const r = d ? ps[i + 1][0] : 0;
+    const q = punc === '?' ? 1 : 0;
+    const g = [b, e, s, last, weak, peak, j === 0 ? 1 : 0, i / ps.length - 0.5,
+      1 / (1 + i * 0.4), 1 / (1 + d * 0.4), d < 3 ? 1 : 0, q, q / (1 + d * 0.3), EN_V.includes(EN_P[c]) ? 1 : 0, 1];
+    const rows = [HE[c], HE[41 + l], HE[82 + r], ...HE.slice(123, HE.length - 3)];
+    const h = [];
+    for (let jj = 0; jj < 18; jj++) {
+      let acc = rows[0][jj] + rows[1][jj] + rows[2][jj];
+      for (let kk = 3; kk < rows.length; kk++) acc += rows[kk][jj] * g[kk - 3];
+      h.push(tanh(acc / 16));
+    }
+    const logdur = dot(h, HE[HE.length - 3]) / 16;
+    const a = dot(h, HE[HE.length - 2]) / 16;
+    const u = dot(h, HE[HE.length - 1]) / 16;
+    let n = Math.max(7, Math.min(47, pyRound(16 * Math.pow(2, logdur / 1.7) * (1 - 0.14 * weak) + 1.5)));
+    if (EN_P[c] === 'v') n += 4;
+    if (EN_P[c] === 't') n = Math.max(8, pyRound(n * 0.77));
+    spans.push([l, c, r, b, e, s, n, weak]);
+    if (peak && !weak) beats.push([pitch.length + n * 0.47, v1jReal(j * 1.38)]);
+    for (let k = 0; k < n; k++) pitch.push(a + (u - a) * ((k + 0.5) / n - 0.26) * 2);
+  }
+  const size = pitch.length;
+  if (!size) return [spans, pitch];
+  for (let pass = 0; pass < 3; pass++) {
+    const ext = [];
+    for (let k = 0; k < 6; k++) ext.push(pitch[0]);
+    for (const v of pitch) ext.push(v);
+    for (let k = 0; k < 6; k++) ext.push(pitch[pitch.length - 1]);
+    const np = new Array(size);
+    for (let jj = 0; jj < size; jj++) {
+      let s = 0;
+      for (let k = 0; k < 13; k++) s += ext[jj + k];
+      np[jj] = s / 13;
+    }
+    pitch.length = 0; pitch.push(...np);
+  }
+  for (const [pos, y] of beats) {
+    const lo = Math.max(0, Math.trunc(pos) - 61), hi = Math.min(size, Math.trunc(pos) + 62);
+    for (let k = lo; k < hi; k++) pitch[k] += (0.18 + 0.41 * y) * Math.pow(2.71828, -Math.pow((k - pos) / 25, 2));
+  }
+  return [spans, pitch];
+}
+
+function enPredict(l, c, r, b, e, s, d, t) {
+  const rows = [AE[c], AE[41 + c], AE[82 + c], AE[123 + l], AE[164 + r], ...AE.slice(205)];
+  const h = [];
+  for (let j = 0; j < 44; j++) {
+    const x = rows[0][j], y = rows[1][j], w = rows[2][j], u = rows[3][j], v = rows[4][j];
+    const a = rows[5][j], f = rows[6][j], g = rows[7][j], m = rows[8][j], jj = rows[9][j];
+    const val = x + y * t + w * t * t + u * (1 - t) * (1 - t) / 4 + v * (1 + t) * (1 + t) / 4 +
+      0.65 * (b * a + e * f + s * g) + d * m + jj;
+    h.push(tanh(val * 2.2 / 15));
+  }
+  const h2 = UE.map(row => tanh(dot(row, h) * 1.45 / 15));
+  return OE.map(row => dot(row, h2) * 1.7 / 15);
+}
+
+const EN_EQ = [-120,-95,-64,-34,-4,17,33,50,66,77,84,93,102,109,112,113,116,118,119,119,
+  121,124,126,129,135,140,145,149,148,147,146,146,146,129,102,89,69,57,48,34];
+
+function enSpectrum(c, t, s, out) {
+  let v = 'psSktTfhB'.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066)) * 0.85;
+  const x = [];
+  for (let i = 0; i < 40; i++) x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + EN_EQ[i] * 0.0084);
+  const y = [x[0], x[0], x[0], x[0], ...x, x[39], x[39], x[39], x[39]];
+  let gain = 'ptkdbgfThvD'.includes(c) ? 0.95 : 'szSZBC'.includes(c) ? 0.15 : 'mnlN'.includes(c) ? 0.08 : 0;
+  if (s < 0) gain -= 0.35;
+  for (let i = 0; i < 40; i++) {
+    let sm = 0; for (let k = 0; k < 9; k++) sm += y[i + k];
+    x[i] = x[i] + gain + 0.235 * (x[i] - sm / 9);
+  }
+  if ('szS'.includes(c)) for (let i = 0; i < 40; i++) x[i] += 0.27;
+  if ('nm'.includes(c)) {
+    v = 0.95;
+    for (let i = 0; i < 40; i++) x[i] += (i < 4 ? 0.32 : i > 11 ? 0.28 : 0.45);
+  }
+  if (c === 'a') { const D = [-0.61, -0.65, -0.02, 0.97, 1.4, 0.86, 0.28]; for (let i = 0; i < 7; i++) x[4 + i] += D[i]; }
+  if (c === 'e') for (let i = 5; i < 8; i++) x[i] += 0.23;
+  if ('bdg'.includes(c)) {
+    const release = Math.max(-0.5, 0.93 - 8 * Math.abs(t - 0.78));
+    const lo = c === 'd' ? 0.51 : -0.47, hi = c === 'd' ? -0.41 : 0.38;
+    for (let i = 0; i < 40; i++) x[i] += release + (i < 5 ? lo : i > 11 ? hi : 0);
+  }
+  if ('pb'.includes(c)) {
+    for (let i = 0; i < 40; i++) x[i] += Math.max(0, 1 - 5 * Math.abs(t - 0.68)) * (i > 5 && i < 14 ? 1.2 : i > 17 ? -1 : 0.38);
+  }
+  if ('pk'.includes(c)) for (let i = 0; i < 40; i++) x[i] += Math.max(-0.65, 1.02 - 8 * Math.abs(t - 0.68));
+  if (c === 'p') for (let i = 0; i < 40; i++) x[i] += (i >= 3 && i < 12 ? -0.6 : 0.58);
+  if (c === 'v') {
+    const h = Math.max(0, 1 - 5 * Math.pow(t - 0.5, 2));
+    v = Math.min(v, 1 - 0.38 * h);
+    for (let i = 0; i < 40; i++) x[i] = i < 6 ? x[i] - 0.28 * h : Math.max(x[i], -5.2 - Math.pow((i - 32) / 10, 2) + 3.8 * (h - 1));
+  }
+  if ('Ii'.includes(c)) for (let i = 0; i < 40; i++) x[i] += (i < 5 ? 0.53 : i > 10 ? -0.42 : -0.3);
+  if (c === 'T') for (let i = 26; i < 40; i++) x[i] += 0.42;
+  if (c === 't') {
+    const g = Math.max(-5, -27 * Math.abs(t - 0.57));
+    for (let i = 0; i < 8; i++) x[i] += 0.3;
+    for (let i = 8; i < 40; i++) x[i] = Math.min(x[i] + g * 0.18 + 0.25, -1.72 + g);
+    for (let i = 24; i < 40; i++) x[i] = Math.max(x[i], g - 1.86 - Math.max(0, 36 - i) * 0.07);
+  }
+  let sum = 0;
+  for (const a of x) sum += Math.pow(4, a);
+  return [v, x, Math.pow(Math.sqrt(sum) + 0.3, -0.15)];
+}
+
+const EN_CONTOUR = { '?': 49.0, ',': 24.0, '!': 16.0, ';': 24.0, ':': 24.0 };
+function enPhrase(ws, punc) {
+  const [spans, pitch] = enPlan(ws, punc);
+  const frames = [];
+  let i = 0;
+  for (const span of spans) {
+    const [l, c, r, b, e, s, n, weak] = span;
+    let g = n / 17, j = 0;
+    while (g < 0.7) { g *= 2; j -= 1; }
+    while (g > 1.4) { g /= 2; j += 1; }
+    const d = 0.46 * (j + 2.88539 * (g - 1) / (g + 1));
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n;
+      const left = pitch.length - i;
+      let f = 179 + pitch[i] * 20 + 4 * v1jImag(i * 0.036);
+      f += Math.pow(Math.max(0, 1 - left / 69), 1.6) * (EN_CONTOUR[punc] !== undefined ? EN_CONTOUR[punc] : -8.0);
+      const [v, x, rms0] = enSpectrum(EN_P[c], t, s, enPredict(l, c, r, b, e, s, d, t * 2 - 1));
+      let rms = rms0;
+      const si = v1jImag(i * 0.029);
+      rms *= 0.87 + 0.19 * si * si;
+      rms *= 1 - 0.24 * weak + 0.094 * pitch[i] + 0.1 * s;
+      frames.push([Math.min(259, Math.max(117, f)), v, x, rms * (1 - 0.55 * Math.pow(Math.max(0, 1 - left / 32), 2))]);
+      i += 1;
+    }
+  }
+  return frames;
+}
+
+function enFrames(text) {
+  const pause = [183, 0, null, 0];
+  const out = [];
+  for (let k = 0; k < 20; k++) out.push(pause);
+  let found = false;
+  for (const [ws, punc] of enPhrases(text)) {
+    found = true;
+    out.push(...enPhrase(ws, punc));
+    const np = ',;:'.includes(punc) ? 31 : 57;
+    for (let k = 0; k < np; k++) out.push(pause);
+  }
+  if (!found) throw new Error('expected English text or digits');
+  return out;
+}
+
+function renderSamples(framesArr, gain) {
   let z = 123, phase = 0, step = 1;
   let w = [];
   for (let i = 0; i < 128; i++) w.push([0, 0]);
   let y = new Array(256).fill(0);
   let buf = [];
   const out = [];
-  for (const frame of frames(text)) {
+  for (const frame of framesArr) {
     buf.push(frame);
     if (buf.length > 4) buf.shift();
     for (let k = 0; k < 80; k++) {
@@ -735,13 +1199,131 @@ function speakSamples(text) {
       }
     }
     for (let i = 0; i < 80; i++) {
-      let a = y[i] * (1.74 * OUT_GAIN);
+      let a = y[i] * (1.74 * gain);
       a = Math.min(0.995, Math.max(-0.995, a / (1 + 0.18 * a * a)));
       out.push(Math.trunc(a * 31700));
     }
     y = y.slice(80).concat(new Array(80).fill(0));
     w = w.slice(80);
   }
+  return out;
+}
+
+function speakRussianSamples(text) {
+  return renderSamples(frames(text), OUT_GAIN);
+}
+function speakEnglishSamples(text) {
+  return renderSamples(enFrames(text), 1.0);
+}
+
+function scriptLang(ch) {
+  if (ch >= 'а' && ch <= 'я' || ch === 'ё') return 'ru';
+  if (ch >= 'a' && ch <= 'z') return 'en';
+  return null;
+}
+function nextLetterLang(text, i) {
+  const n = text.length;
+  while (i < n) {
+    const lang = scriptLang(text[i].toLowerCase());
+    if (lang) return lang;
+    i += 1;
+  }
+  return 'ru';
+}
+function splitSegments(text) {
+  const segs = [];
+  let pending = '';
+  const n = text.length;
+  const add = (lang, piece) => {
+    if (!piece) return;
+    piece = pending + piece;
+    pending = '';
+    if (segs.length && segs[segs.length - 1][0] === lang) segs[segs.length - 1][1] += piece;
+    else segs.push([lang, piece]);
+  };
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    if ((c >= '0' && c <= '9') || (c === '-' && i + 1 < n && text[i + 1] >= '0' && text[i + 1] <= '9'
+        && (i === 0 || !/[0-9a-zа-яёA-ZА-ЯЁ]/.test(text[i - 1])))) {
+      let j = i;
+      if (text[j] === '-') j += 1;
+      while (j < n && text[j] >= '0' && text[j] <= '9') j += 1;
+      if (j < n && (text[j] === '.' || text[j] === ',') && j + 1 < n && text[j + 1] >= '0' && text[j + 1] <= '9') {
+        j += 1;
+        while (j < n && text[j] >= '0' && text[j] <= '9') j += 1;
+      }
+      const num = text.slice(i, j);
+      let k = j;
+      while (k < n && /\s/.test(text[k])) k += 1;
+      const isPct = k < n && text[k] === '%';
+      if (isPct) k += 1;
+      const lang = segs.length ? segs[segs.length - 1][0] : nextLetterLang(text, k);
+      let words;
+      if (isPct) words = lang === 'en' ? enNumberToken(num).concat(['percent']) : ruPercentWords(num);
+      else words = lang === 'en' ? enNumberToken(num) : ruNumberToken(num);
+      add(lang, words.join(' '));
+      i = isPct ? k : j;
+      continue;
+    }
+    const lang = scriptLang(c.toLowerCase());
+    if (lang) {
+      let j = i + 1;
+      while (j < n) {
+        const cj = text[j];
+        if (scriptLang(cj.toLowerCase()) === lang) j += 1;
+        else if (lang === 'en' && (cj === "'" || cj === '’')) j += 1;
+        else break;
+      }
+      add(lang, text.slice(i, j));
+      i = j;
+      continue;
+    }
+    if (segs.length) segs[segs.length - 1][1] += c;
+    else pending += c;
+    i += 1;
+  }
+  const out = [];
+  for (const [lang, txt] of segs) {
+    const t = txt.trim();
+    if (t) out.push([lang, t]);
+  }
+  return out;
+}
+function trimAudio(samples, gapSec) {
+  const n = samples.length;
+  let a = 0, b = n;
+  while (a < n && Math.abs(samples[a]) < 120) a += 1;
+  while (b > a && Math.abs(samples[b - 1]) < 120) b -= 1;
+  if (a >= b) return [];
+  a = Math.max(0, a - 80);
+  b = Math.min(n, b + 80);
+  const out = samples.slice(a, b);
+  const gap = Math.round(gapSec * 16000);
+  for (let k = 0; k < gap; k++) out.push(0);
+  return out;
+}
+function speakSamples(text) {
+  const segs = splitSegments(text);
+  if (!segs.length) throw new Error('expected Russian or English text or digits');
+  if (segs.length === 1) {
+    const [lang, chunk] = segs[0];
+    return lang === 'en' ? speakEnglishSamples(chunk) : speakRussianSamples(chunk);
+  }
+  const out = new Array(Math.round(0.06 * 16000)).fill(0);
+  const last = segs.length - 1;
+  for (let idx = 0; idx < segs.length; idx++) {
+    const [lang, chunk] = segs[idx];
+    const pcm = lang === 'en' ? speakEnglishSamples(chunk) : speakRussianSamples(chunk);
+    const tail = chunk.trimEnd().slice(-1);
+    let gap;
+    if (idx === last) gap = 0.0;
+    else if ('.!?…'.includes(tail)) gap = 0.24;
+    else if (',;:—–'.includes(tail)) gap = 0.12;
+    else gap = 0.025;
+    out.push(...trimAudio(pcm, gap));
+  }
+  for (let k = 0; k < Math.round(0.12 * 16000); k++) out.push(0);
   return out;
 }
 
@@ -819,7 +1401,7 @@ if (typeof document !== 'undefined') {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, STRESS, SPECIAL, EQ, OUT_GAIN, CONTOUR };
+  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, speakRussianSamples, speakEnglishSamples, splitSegments, enPhrases, enPhones, enRead, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, AE, UE, OE, HE, STRESS, SPECIAL, EQ, OUT_GAIN, CONTOUR, EN_EQ, EN_CONTOUR };
 }
 </script>
 </body>
@@ -828,16 +1410,22 @@ if (typeof module !== 'undefined' && module.exports) {
 
 
 def main():
-    stress, special, b64, freq, eq, gain, contour = extract_from_tts()
+    d = extract_from_tts()
     html = (
         HTML_TEMPLATE
-        .replace("@STRESS@", json.dumps(stress, ensure_ascii=False))
-        .replace("@SPECIAL@", json.dumps(special, ensure_ascii=False))
-        .replace("@PACKED_B64@", b64)
-        .replace("@PACKED_FREQ@", json.dumps(freq))
-        .replace("@EQ@", json.dumps(eq))
-        .replace("@OUT_GAIN@", repr(gain))
-        .replace("@CONTOUR@", json.dumps(contour))
+        .replace("@STRESS@", json.dumps(d["stress"], ensure_ascii=False))
+        .replace("@STRESS_B64@", json.dumps(d["stress_b64"], ensure_ascii=False))
+        .replace("@STRESS_SUFFIX@", json.dumps(d["stress_suffix"], ensure_ascii=False))
+        .replace("@SPECIAL@", json.dumps(d["special"], ensure_ascii=False))
+        .replace("@PACKED_B64@", json.dumps(d["ru_b64"]))
+        .replace("@PACKED_FREQ@", json.dumps(d["ru_freq"]))
+        .replace("@EN_B64@", json.dumps(d["en_b64"]))
+        .replace("@EN_FREQ@", json.dumps(d["en_freq"]))
+        .replace("@EQ@", json.dumps(d["eq"]))
+        .replace("@OUT_GAIN@", repr(d["gain"]))
+        .replace("@CONTOUR@", json.dumps(d["contour"]))
+        .replace("@EN_WORDS_SRC@", json.dumps(d["en_words"], ensure_ascii=False))
+        .replace("@EN_RULES_SRC@", json.dumps(d["en_rules"], ensure_ascii=False))
     )
     out = ROOT / "tts_ru.html"
     out.write_text(html, encoding="utf-8")

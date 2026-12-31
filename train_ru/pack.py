@@ -76,6 +76,11 @@ def export():
         and isinstance(stmt.value, ast.Call)
         and isinstance(stmt.value.func, ast.Name)
         and stmt.value.func.id == "unpack"
+        and [
+            t.id if isinstance(t, ast.Name) else None
+            for t in getattr(stmt.targets[0], "elts", [])
+        ]
+        == ["A", "U", "O", "H"]
     )
     lines = source.splitlines(keepends=True)
     lines[node.lineno - 1 : node.end_lineno] = [assignment + "\n"]

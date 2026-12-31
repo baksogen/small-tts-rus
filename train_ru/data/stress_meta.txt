@@ -1,0 +1,2 @@
+words=120039
+suffixes=4223

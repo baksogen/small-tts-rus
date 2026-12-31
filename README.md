@@ -6,18 +6,19 @@ self-contained file: no dependencies, no server, no model downloads.
 | Voice | File | Size | How to run |
 | --- | --- | --- | --- |
 | English | [tts.py](tts.py) | 26 KiB | Python, imports nothing |
-| Russian | [tts_ru.py](tts_ru.py) | ~70 KB | Python, stdlib only |
-| Russian, in the browser | [tts_ru.html](tts_ru.html) | ~73 KB | Open in a browser |
+| Russian + English | [tts_ru.py](tts_ru.py) | ~690 KB | Python, stdlib only |
+| Russian + English, in the browser | [tts_ru.html](tts_ru.html) | ~710 KB | Open in a browser |
 
-Sizes include the network weights. All voices produce 16 kHz mono 16-bit PCM.
+Sizes include the network weights and the Russian stress dictionary. All
+voices produce 16 kHz mono 16-bit PCM.
 
-## Try the Russian voice in the browser
+## Try the Russian + English voice in the browser
 
 Open [tts_ru.html](https://baksogen.github.io/small-tts-rus/tts_ru.html).
-It is one standalone HTML file: G2P, the network, the vocoder and playback
-via Web Audio all run in the browser. It works offline (you can also open
-the file locally by double-clicking it) and can download the result as
-`voice_ru.wav`.
+It is one standalone HTML file: G2P (Russian and English, including mixed
+text), networks, the vocoder and playback via Web Audio all run in the
+browser. It works offline (you can also open the file locally by
+double-clicking it) and can download the result as `voice_ru.wav`.
 
 ## English
 
@@ -42,12 +43,16 @@ echo 'Привет, как дела?' | python3 tts_ru.py
 Writes `voice_ru.wav` (then `voice_ru1.wav`, `voice_ru2.wav`, … if the name
 is taken). Run `python3 tts_ru.py` for interactive input or pipe a file.
 From Python, `tts_ru.speak("Привет.")` returns the same raw PCM bytes.
-Stress is marked automatically with a stress dictionary plus rules; you can
-also mark it explicitly with `+` before a vowel (e.g. `зам+ок`).
+Stress is marked automatically with a 120k-form stress dictionary plus a
+suffix fallback; you can also mark it explicitly with `+` before a vowel
+(e.g. `зам+ок`). Latin text is read with the English engine (including
+mixed Russian/English sentences); `%` is read as «процент(а/ов)», and
+question/exclamation marks have different intonation.
 
 The browser version, [tts_ru.html](tts_ru.html), is a JavaScript port of
-`tts_ru.py` with the same weights and gives bit-identical audio. It is
-rebuilt from `tts_ru.py` by `python train_ru/build_html.py`.
+`tts_ru.py` with the same weights and gives bit-identical audio (Russian,
+English, mixed, numbers and `%`). It is rebuilt from `tts_ru.py` by
+`python train_ru/build_html.py`.
 
 ## How it works
 
@@ -61,8 +66,8 @@ uses the same architecture with a 46-phone alphabet (9 vowels with
 reduction, hard/soft consonant pairs) and its own weights in
 [tts_ru.py](tts_ru.py).
 
-Both sound synthetic. Names and rare words are a gamble; digits are read
-one at a time.
+Both sound synthetic; rare words and names are a gamble. Numbers and
+percentages are expanded into words (Russian grammar for `%` is handled).
 
 ## Quality
 
@@ -72,8 +77,8 @@ TeraTTS (`ru_m5`): 440 training phrases and 30 held-out phrases, about
 
 - duration MAE 12.9 ms, pitch MAE 25.9 Hz;
 - acoustic prediction correlation 0.886 (mel-band spectrum);
-- ASR character error rate ~0.22 on 10 sentences (the reference recordings
-  score 0.008);
+- ASR character error rate 0.198 on 10 held-out sentences (the reference
+  recordings score 0.008);
 - loudness and spectral tilt are calibrated to the training voice: RMS
   within 0.4 dB and tilt within ±0.04 (log2), so the output is not too
   quiet or muffled.

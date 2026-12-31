@@ -100,7 +100,7 @@ CONTOUR = {"?": 25.0, ",": 14.0}  # default 16.0 for statements
 
 
 def spectrum(c, t, s, out):
-    v = 0 if c in VOICELESS else min(1, max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066))
+    v = 0 if c in VOICELESS else min(1, max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066)) * 0.85
     x = [
         a - min((i + 1) * 0.39 + 1.75, 6.3) + EQ[i]
         for i, a in enumerate(out[1:])
