@@ -6,8 +6,8 @@ self-contained file: no dependencies, no server, no model downloads.
 | Voice | File | Size | How to run |
 | --- | --- | --- | --- |
 | English | [tts.py](tts.py) | 26 KiB | Python, imports nothing |
-| Russian + English | [tts_ru.py](tts_ru.py) | ~690 KB | Python, stdlib only |
-| Russian + English, in the browser | [tts_ru.html](tts_ru.html) | ~710 KB | Open in a browser |
+| Russian + English | [tts_ru.py](tts_ru.py) | ~695 KB | Python, stdlib only |
+| Russian + English, in the browser | [tts_ru.html](tts_ru.html) | ~715 KB | Open in a browser |
 
 Sizes include the network weights and the Russian stress dictionary. All
 voices produce 16 kHz mono 16-bit PCM.
@@ -45,9 +45,10 @@ is taken). Run `python3 tts_ru.py` for interactive input or pipe a file.
 From Python, `tts_ru.speak("Привет.")` returns the same raw PCM bytes.
 Stress is marked automatically with a 120k-form stress dictionary plus a
 suffix fallback; you can also mark it explicitly with `+` before a vowel
-(e.g. `зам+ок`). Latin text is read with the English engine (including
-mixed Russian/English sentences); `%` is read as «процент(а/ов)», and
-question/exclamation marks have different intonation.
+(e.g. `зам+ок`). Latin text is read with an English engine trained on the
+same TeraTTS `ru_m5` voice as the Russian model (so Russian and English,
+including mixed sentences, sound like one voice); `%` is read as
+«процент(а/ов)», and question/exclamation marks have different intonation.
 
 The browser version, [tts_ru.html](tts_ru.html), is a JavaScript port of
 `tts_ru.py` with the same weights and gives bit-identical audio (Russian,
@@ -77,8 +78,9 @@ TeraTTS (`ru_m5`): 440 training phrases and 30 held-out phrases, about
 
 - duration MAE 12.9 ms, pitch MAE 25.9 Hz;
 - acoustic prediction correlation 0.886 (mel-band spectrum);
-- ASR character error rate 0.198 on 10 held-out sentences (the reference
-  recordings score 0.008);
+- ASR character error rate 0.151 on 10 held-out sentences (the reference
+  recordings score 0.008); temporal smoothing of predicted spectral frames
+  reduces roughness from 0.080 to 0.057 (English 0.060);
 - loudness and spectral tilt are calibrated to the training voice: RMS
   within 0.4 dB and tilt within ±0.04 (log2), so the output is not too
   quiet or muffled.
@@ -93,6 +95,8 @@ Run `python3 -m unittest` for the English voice tests.
 - [train/](train/) — rebuild the English voice; writes `build/tts.py`.
 - [train_ru/](train_ru/) — Russian dataset, training pipeline and browser
   build; writes `build_ru/tts_ru.py` and `tts_ru.html`.
+- [train_en/](train_en/) — English model on the same TeraTTS `ru_m5` voice
+  (generation, alignment, training, packing).
 - [docs/](docs/) — full notes index: Russian pipeline, pitfalls, Kaggle
   reproduction and the JS port.
 
