@@ -1987,11 +1987,16 @@ def predict(l, c, r, b, e, s, d, t):
 
 VOICELESS = set("ptkfswcxPTKFSXCW")
 
+# Calibrated against the TeraTTS dataset: per-band log2 EQ and output gain.
+EQ = [1.0886, 0.5313, 0.2098, 0.2174, 0.2482, 0.0964, -0.1242, -0.2287, -0.0965, 0.1078, 0.1621, 0.0907, 0.0106, -0.0057, -0.0045, 0.0157, 0.1012, 0.1777, 0.122, 0.0007, -0.0181, 0.0972, 0.2551, 0.3255, 0.3285, 0.3216, 0.2556, 0.0881, 0.4015, 0.2656, 0.1549, -0.0105, 0.1106, 0.6471, -0.1127, 0.2447, 0.1437, -0.3273, -0.3367, 0.4448]
+OUT_GAIN = 0.454166
+CONTOUR = {"?": 25.0, ",": 14.0}  # default 16.0 for statements
+
 
 def spectrum(c, t, s, out):
     v = 0 if c in VOICELESS else min(1, max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066))
     x = [
-        a - min((i + 1) * 0.39 + 1.75, 6.3) + (0.5 if i >= 28 else 0.0)
+        a - min((i + 1) * 0.39 + 1.75, 6.3) + EQ[i]
         for i, a in enumerate(out[1:])
     ]
     return v, x, (sum(4**a for a in x) ** 0.5 + 0.3) ** (-0.15)
@@ -2013,9 +2018,7 @@ def phrase(ws, punc):
             t = (k + 0.5) / n
             left = len(pitch) - i
             f = PITCH_REF - 1 + pitch[i] * 20 + 4 * (1j ** (i * 0.036)).imag
-            f += max(0, 1 - left / 69) ** 1.6 * (
-                49 if punc == "?" else 24 if punc == "," else -8
-            )
+            f += max(0, 1 - left / 69) ** 1.6 * CONTOUR.get(punc, 16.0)
             v, x, rms = spectrum(
                 P[c], t, s, predict(l, c, r, b, e, s, d, t * 2 - 1)
             )
@@ -2111,7 +2114,7 @@ def speak(text):
             for i, a in enumerate(window):
                 y[i] += a * cur[-i].real * r * 80 / 256**2
         for a in y[:80]:
-            a *= 1.74
+            a *= 1.74 * OUT_GAIN
             a = min(0.995, max(-0.995, a / (1 + 0.18 * a * a)))
             out.extend(int(a * 31700).to_bytes(2, "little", signed=True))
         y = y[80:] + [0.0] * 80

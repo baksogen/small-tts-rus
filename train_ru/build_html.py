@@ -12,6 +12,7 @@ def extract_from_tts():
     src = (ROOT / "tts_ru.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     stress = special = None
+    eq = gain = contour = None
     data_parts = []
     freq = None
     for node in tree.body:
@@ -21,6 +22,12 @@ def extract_from_tts():
                 stress = ast.literal_eval(node.value)
             if "SPECIAL" in names:
                 special = ast.literal_eval(node.value)
+            if "EQ" in names:
+                eq = ast.literal_eval(node.value)
+            if "OUT_GAIN" in names:
+                gain = ast.literal_eval(node.value)
+            if "CONTOUR" in names:
+                contour = ast.literal_eval(node.value)
             if isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "unpack":
                 args = node.value.args
                 for a in args[:-1]:
@@ -28,7 +35,7 @@ def extract_from_tts():
                 freq = ast.literal_eval(args[-1])
     data = b"".join(data_parts)
     b64 = base64.b64encode(data).decode("ascii")
-    return stress, special, b64, freq
+    return stress, special, b64, freq, eq, gain, contour
 
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -97,6 +104,9 @@ const WEAK = new Set(('в во на с со к ко по о об обо от о�
 const PROCLITICS = new Set('в во с со к ко об от из под над без через перед'.split(' '));
 const STRESS = @STRESS@;
 const SPECIAL = @SPECIAL@;
+const EQ = @EQ@;
+const OUT_GAIN = @OUT_GAIN@;
+const CONTOUR = @CONTOUR@;
 
 const TAG = { 'п': 'p', 'б': 'b', 'т': 't', 'д': 'd', 'к': 'k', 'г': 'g', 'ф': 'f', 'в': 'v',
   'с': 's', 'з': 'z', 'ш': 'w', 'ж': 'q', 'щ': 'W', 'х': 'x', 'ч': 'C', 'м': 'm',
@@ -554,7 +564,7 @@ function spectrum(c, t, s, out) {
   const v = VOICELESS.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066));
   const x = [];
   for (let i = 0; i < 40; i++) {
-    x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + (i >= 28 ? 0.5 : 0.0));
+    x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + EQ[i]);
   }
   let sum = 0;
   for (const a of x) sum += Math.pow(4, a);
@@ -576,7 +586,7 @@ function phrase(ws, punc) {
       const t = (k + 0.5) / n;
       const left = pitch.length - i;
       let f = PITCH_REF - 1 + pitch[i] * 20 + 4 * v1jImag(i * 0.036);
-      f += Math.pow(Math.max(0, 1 - left / 69), 1.6) * (punc === '?' ? 49 : punc === ',' ? 24 : -8);
+      f += Math.pow(Math.max(0, 1 - left / 69), 1.6) * (CONTOUR[punc] !== undefined ? CONTOUR[punc] : 16.0);
       const [v, x, rms0] = spectrum(P[c], t, s, predict(l, c, r, b, e, s, d, t * 2 - 1));
       let rms = rms0;
       const si = v1jImag(i * 0.029);
@@ -725,7 +735,7 @@ function speakSamples(text) {
       }
     }
     for (let i = 0; i < 80; i++) {
-      let a = y[i] * 1.74;
+      let a = y[i] * (1.74 * OUT_GAIN);
       a = Math.min(0.995, Math.max(-0.995, a / (1 + 0.18 * a * a)));
       out.push(Math.trunc(a * 31700));
     }
@@ -809,7 +819,7 @@ if (typeof document !== 'undefined') {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, STRESS, SPECIAL };
+  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, STRESS, SPECIAL, EQ, OUT_GAIN, CONTOUR };
 }
 </script>
 </body>
@@ -818,13 +828,16 @@ if (typeof module !== 'undefined' && module.exports) {
 
 
 def main():
-    stress, special, b64, freq = extract_from_tts()
+    stress, special, b64, freq, eq, gain, contour = extract_from_tts()
     html = (
         HTML_TEMPLATE
         .replace("@STRESS@", json.dumps(stress, ensure_ascii=False))
         .replace("@SPECIAL@", json.dumps(special, ensure_ascii=False))
         .replace("@PACKED_B64@", b64)
         .replace("@PACKED_FREQ@", json.dumps(freq))
+        .replace("@EQ@", json.dumps(eq))
+        .replace("@OUT_GAIN@", repr(gain))
+        .replace("@CONTOUR@", json.dumps(contour))
     )
     out = ROOT / "tts_ru.html"
     out.write_text(html, encoding="utf-8")

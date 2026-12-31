@@ -48,6 +48,8 @@ English text-to-speech in one dependency-free Python file (`tts.py`). Runs offli
   - `train_ru/pack.py` — packs trained weights into `build_ru/tts_ru.py`
   - `train_ru/README.md` — full pipeline docs and results
 - `tts_ru.py` — standalone Russian synthesizer (G2P + engine + packed weights). CLI writes `voice_ru.wav`; `python -I -S tts_ru.py` works
+- `tts_ru.html` — single-file browser demo (JS port of `tts_ru.py`, Web Audio playback + WAV download); rebuilt by `python train_ru/build_html.py`, which extracts `STRESS`, `SPECIAL`, `EQ`, `OUT_GAIN`, `CONTOUR` + packed weights from `tts_ru.py`
+- `docs/README.md` — full notes index: `russian-pipeline.md`, `pitfalls.md`, `kaggle.md`, `js-port.md` (read before re-doing Russian work)
 - `.gitignore`: `.venv/`, `__pycache__/`, `*.wav`, `build/`, `build_ru/`, `train_ru/build/`, `train_ru/kaggle_*`, `.DS_Store`
 - License: adapted from Vox Lilt, based on HTS Working Group CMU ARCTIC SLT 1.05 (CC BY 3.0); see `HTS-COPYING.txt`
 
@@ -65,6 +67,7 @@ English text-to-speech in one dependency-free Python file (`tts.py`). Runs offli
 - Targets: duration in 5 ms frames; spectrum is 40 log2 bands + offset -2.0 (frequency-smoothed envelope σ=2 bins, time σ=1.6; sampled at absolute phone times, not gap-less grid); pitch `(hz - 120) / 14`.
 - `fit.py` acoustic training: 30000 steps, lr 0.01, init std 0.2, freeze from 0.5; random init (English `nova/ear/segment` incompatible with 46-phone alphabet), no classifier regularizers.
 - Current baseline: duration MAE 12.87 ms, pitch MAE 25.89 Hz; acoustic test corr 0.886; ASR CER ~0.19–0.26; 10,181 train phones / 590 phrases.
+- Audio calibration vs dataset WAVs: `EQ[40]`, `OUT_GAIN=0.454166`, `CONTOUR={'?':25, ',':14}` default `16` in `engine.py`/`tts_ru.py`; hold-out test RMS +0.4 dB vs TeraTTS, spectral tilt within ±0.04 (log2), CER unchanged (0.217 vs 0.224 on 10 hold-out sentences, reference 0.008). Details: `docs/russian-pipeline.md` §6.
 - Kaggle: datasets `olegbrailean/small-tts-ru` (audio) and `olegbrailean/small-tts-ru-code` (code); kernel `olegbrailean/small-tts-russian-training` reproduces prepare+fit+pack. Kaggle CLI token in `~/.kaggle/access_token`.
 
 ## Generating Russian audio via TeraTTS (train_ru/audio/) — WORKING/MODERATE

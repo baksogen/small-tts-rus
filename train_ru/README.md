@@ -21,6 +21,7 @@ train_ru/
 ├── evaluate.py          # MAE длительности/тона на labels_test.npz
 ├── engine.py            # русский движок синтеза (загружает weights.npz)
 ├── pack.py              # упаковка весов в build_ru/tts_ru.py
+├── build_html.py        # сборка tts_ru.html (JS-порт + веса + Web Audio)
 ├── samples/             # демо-фразы синтезированные tts_ru.py
 └── build/               # labels, weights, sample (не коммитится)
 ```
@@ -70,7 +71,13 @@ python train_ru/evaluate.py                # MAE на hold-out
 - train: 10 181 телефон / 590 фраз; test: 925 / 42.
 - duration MAE 12.87 ms; pitch MAE 25.89 Hz; acoustic test corr 0.886; ASR CER ~0.19 (5 фраз).
 - `tts_ru.py` синтезирует без зависимостей (`python -I -S tts_ru.py`),
-  пишет `voice_ru.wav`; RMS ~0.2.
+  пишет `voice_ru.wav`.
+- Калибровка под датасет (LTAS-форма + RMS): hold-out test RMS +0.4 дБ,
+  наклон спектра ±0.04 log2, суммарная длительность 1.007 от эталона;
+  ASR CER 0.217 (10 test-фраз) против 0.224 до калибровки. Подробности —
+  `docs/russian-pipeline.md` §6, грабли — `docs/pitfalls.md`.
+- Браузерное демо: `python train_ru/build_html.py` → `tts_ru.html`
+  (`docs/js-port.md`); PCM Python/JS совпадает побитово.
 
 ### Kaggle
 - Датасеты: `olegbrailean/small-tts-ru` (аудио+манифест),
