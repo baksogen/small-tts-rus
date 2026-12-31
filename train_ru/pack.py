@@ -19,8 +19,8 @@ TOTAL = 4096
 SHAPES = ((235, 44), (40, 44), (41, 40), (156, 18))
 
 
-def encode(weights):
-    if tuple(w.shape for w in weights) != SHAPES:
+def encode(weights, shapes=SHAPES):
+    if tuple(w.shape for w in weights) != tuple(shapes):
         raise ValueError("unexpected model dimensions")
     values = np.concatenate([w.ravel() for w in weights])
     if (
