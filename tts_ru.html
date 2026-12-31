@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>small-tts Russian — демо в браузере</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; padding: 24px; max-width: 760px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.lead { margin: 0 0 18px; opacity: .75; font-size: .92rem; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #8884; resize: vertical; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  button { font: inherit; padding: 9px 16px; border-radius: 8px; border: 1px solid #8884; cursor: pointer; background: #5511ff14; }
+  button:disabled { opacity: .5; cursor: progress; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .presets button { padding: 5px 10px; font-size: .85rem; background: transparent; }
+  #status { font-size: .9rem; opacity: .8; }
+  code { font-size: .85em; }
+  footer { margin-top: 28px; font-size: .82rem; opacity: .65; }
+</style>
+</head>
+<body>
+<h1>small-tts Russian</h1>
+<p class="lead">Русский синтез речи целиком в браузере: G2P, сеть (46 телефонов) и вокодер на чистом JavaScript. Без сервера и зависимостей.</p>
+<textarea id="text" spellcheck="false">Привет, как дела?</textarea>
+<div class="row">
+  <button id="speakBtn">Синтезировать и проиграть</button>
+  <button id="wavBtn" disabled>Скачать WAV</button>
+  <span id="status"></span>
+</div>
+<div class="presets">
+  <button data-t="Привет, как дела?">Привет, как дела?</button>
+  <button data-t="Сегодня хорошая погода.">Погода</button>
+  <button data-t="Ты слышишь мой голос?">Вопрос</button>
+  <button data-t="Москва — столица России.">Москва</button>
+  <button data-t="Я люблю читать книги.">Книги</button>
+</div>
+<footer>Работает офлайн после загрузки страницы. Модель обучена на синтетическом корпусе TeraTTS (ru_m5); это база, возможны артефакты.</footer>
+<script>
+// ===================== Russian G2P =====================
+const VOWELS_P = 'aA@oueiIy';
+const CONS_HARD = 'pbtdkgfvszxmnlr';
+const CONS_SOFT = 'PBTDKGFVSZXMNLR';
+const HARD_ONLY_P = 'qwc';
+const SOFT_ONLY_P = 'CWJ';
+const P = ' ' + VOWELS_P + CONS_HARD + CONS_SOFT + HARD_ONLY_P + SOFT_ONLY_P;
+const V = VOWELS_P;
+const N = P.length;
+const PITCH_REF = 120;
+
+const VOWELS = 'аеёиоуыэюя';
+const UVOWELS = 'АЕЁИОУЫЭЮЯ';
+const CONS = 'бвгджзйклмнпрстфхцчшщ';
+const HARD_ONLY = 'жшц';
+const SOFT_ONLY = 'чщй';
+const VOICED_OBS = 'бвгджз';
+const VOICELESS_OBS = 'пфктшсхцчщ';
+const DEVOICE = { 'б': 'п', 'в': 'ф', 'г': 'к', 'д': 'т', 'ж': 'ш', 'з': 'с' };
+const VOICE = { 'п': 'б', 'ф': 'в', 'к': 'г', 'т': 'д', 'ш': 'ж', 'с': 'з' };
+const NO_OGO = new Set('много строго долго дорого немного убого благо иго танго манго'.split(' '));
+const WEAK = new Set(('в во на с со к ко по о об обо от ото до из изо за у при про под подо над без безо ' +
+  'для и а но да не ни бы б же ж ли ль то как').split(' '));
+const PROCLITICS = new Set('в во с со к ко об от из под над без через перед'.split(' '));
+const STRESS = {"автобуса": 1, "агентов": 1, "адвокатов": 2, "администраторов": 3, "актёров": 1, "алгоритм": 2, "аналитиков": 2, "английский": 1, "аппетита": 2, "аптекарей": 1, "арене": 1, "ароматный": 2, "архитекторов": 2, "бабушек": 0, "базу": 0, "балконе": 1, "бассейне": 1, "бегают": 0, "бегу": 1, "бегунов": 2, "бегут": 1, "беды": 0, "без": 0, "безоблачно": 1, "белый": 0, "берегами": 2, "бетона": 1, "библиотеке": 3, "билет": 1, "билетов": 1, "билеты": 1, "ближайшая": 1, "ближе": 0, "близкий": 0, "блюда": 0, "блюдо": 0, "богат": 1, "боится": 1, "боксёров": 1, "болит": 1, "больных": 1, "большая": 1, "большие": 1, "большого": 1, "большое": 1, "большой": 1, "большом": 1, "брал": 0, "братом": 0, "братьев": 0, "будем": 0, "будет": 0, "будешь": 0, "будит": 0, "будто": 0, "буду": 0, "будут": 0, "будущего": 0, "будущее": 0, "буйным": 0, "бумага": 1, "бухгалтеров": 1, "бы": 0, "бывает": 1, "был": 0, "была": 1, "было": 0, "быстра": 1, "быстро": 0, "быстрый": 0, "быть": 0, "бьют": 0, "бьётся": 0, "важна": 1, "важная": 0, "важно": 0, "вазу": 0, "вам": 0, "варианта": 2, "вашей": 0, "вашем": 0, "вашим": 0, "вдохновения": 2, "вдруг": 0, "ведут": 1, "ведёт": 1, "везут": 1, "велосипеде": 3, "велосипедистов": 4, "вернулась": 1, "вернулся": 1, "вернуться": 1, "вернётся": 1, "веры": 0, "весной": 1, "ветер": 0, "ветеринаров": 3, "ветках": 0, "ветке": 0, "вечер": 0, "вечеров": 2, "вечером": 0, "вечностью": 0, "вещах": 1, "вещи": 0, "взят": 0, "вибрирует": 1, "видели": 0, "видео": 0, "видишь": 0, "видом": 0, "вижу": 0, "включается": 1, "включён": 1, "вкусный": 0, "вместе": 0, "внимания": 1, "внимательно": 1, "внуков": 0, "во": 0, "вовремя": 0, "водителей": 1, "воды": 0, "возможно": 1, "вокзале": 1, "вокруг": 1, "волк": 0, "волны": 0, "вопрос": 1, "вот": 0, "вперёд": 0, "врачей": 1, "времени": 0, "время": 0, "все": 0, "всегда": 1, "всем": 0, "всех": 0, "встаю": 1, "встретит": 0, "встреча": 0, "встречаются": 1, "встречу": 0, "всякий": 0, "всё": 0, "второго": 1, "входа": 0, "вчера": 1, "вы": 0, "выбор": 0, "выглядел": 0, "вызов": 0, "выполняют": 2, "выражает": 2, "выразителен": 2, "высокое": 1, "вытаскивают": 1, "выучить": 0, "выход": 0, "выходных": 2, "вышли": 0, "где": 0, "генерирует": 2, "гидов": 0, "гитару": 1, "главная": 0, "глаза": 1, "год": 0, "года": 0, "годов": 1, "голова": 2, "головой": 2, "голос": 0, "голосов": 2, "голубой": 2, "голы": 1, "горам": 1, "горе": 0, "горнолыжников": 2, "город": 0, "города": 2, "городе": 0, "горы": 0, "горячий": 1, "гость": 0, "готовят": 1, "границу": 1, "громкий": 0, "группу": 0, "гулять": 1, "да": 0, "даже": 0, "далеко": 2, "дальняя": 0, "данные": 0, "данных": 0, "дарят": 1, "даю": 1, "дают": 1, "даёт": 1, "двенадцать": 1, "двери": 1, "дверь": 0, "движение": 1, "дворе": 1, "дедушек": 0, "декабре": 2, "дел": 0, "дела": 0, "делаешь": 0, "делай": 0, "делать": 0, "делах": 1, "делают": 0, "дело": 0, "день": 0, "деньги": 0, "дереве": 0, "деревни": 1, "дерево": 0, "деревьев": 1, "держит": 0, "детей": 1, "детства": 0, "диване": 1, "дизайнеров": 1, "диск": 0, "диспетчеров": 1, "дистанцию": 1, "длинный": 0, "для": 0, "дней": 0, "дня": 0, "до": 0, "добраться": 1, "доброго": 0, "доброе": 0, "добрый": 0, "дождливо": 1, "дождь": 0, "дождя": 1, "документы": 2, "должен": 0, "дом": 0, "дома": 1, "домам": 1, "домашнее": 1, "доме": 0, "домой": 1, "домом": 0, "дому": 1, "доносится": 1, "дорога": 2, "дороге": 1, "дороги": 0, "дорогие": 2, "достигаются": 2, "достигнута": 1, "достопримечательности": 4, "достопримечательностями": 4, "друг": 0, "друга": 0, "другого": 1, "другу": 0, "друзей": 1, "друзья": 1, "дует": 0, "думаешь": 0, "думаю": 0, "душа": 1, "душу": 1, "дядь": 0, "еду": 0, "едут": 0, "ездит": 0, "если": 0, "есть": 0, "ехать": 0, "ещё": 0, "жарко": 0, "жару": 1, "ждать": 0, "ждёт": 0, "женщине": 0, "живой": 1, "животных": 1, "живу": 1, "живём": 1, "жизни": 0, "жизнь": 0, "жёлтые": 0, "за": 0, "забивают": 2, "завтра": 0, "загружены": 3, "задание": 1, "задача": 1, "задачи": 1, "задержались": 2, "закат": 1, "заключаем": 2, "закончил": 1, "закончилась": 1, "закрыта": 1, "зал": 0, "записывают": 1, "заполнена": 1, "запоминается": 3, "запоминаются": 3, "заставляют": 2, "зачем": 1, "защищают": 2, "звук": 0, "звуков": 0, "звукорежиссёров": 3, "звучит": 1, "здание": 0, "здания": 0, "здесь": 0, "здоровья": 1, "зелёная": 1, "знаем": 0, "знаете": 0, "знал": 0, "знания": 0, "знать": 0, "значение": 1, "зовут": 1, "зонт": 0, "и": 0, "игра": 1, "играю": 1, "играют": 1, "идей": 1, "идти": 1, "иду": 1, "идут": 1, "идёшь": 1, "из": 0, "известен": 1, "извините": 2, "издали": 1, "или": 0, "имеет": 1, "иметь": 1, "инженеров": 2, "иногда": 2, "инструкцию": 1, "инструментах": 2, "интернет": 2, "интерьер": 2, "искал": 1, "искать": 1, "исследуют": 1, "истории": 1, "историю": 1, "их": 0, "ищут": 0, "июле": 1, "йорк": 0, "кадры": 0, "каждом": 0, "кажется": 0, "как": 0, "какая": 1, "какое": 1, "какой": 1, "кармане": 1, "картинку": 1, "картины": 1, "кассиров": 1, "катаются": 1, "кафе": 1, "квартира": 1, "кино": 0, "киносеанс": 3, "кладут": 1, "клеят": 0, "клиентов": 1, "ключ": 0, "ключи": 1, "книга": 0, "книги": 0, "книгу": 0, "когда": 1, "код": 0, "коленях": 1, "коллег": 1, "коллеги": 1, "комната": 0, "комнате": 0, "комнаты": 0, "компании": 1, "компьютер": 1, "конечно": 1, "конкурентов": 2, "контролёров": 2, "конца": 1, "концу": 1, "координируют": 3, "корабль": 1, "короткая": 1, "короткий": 1, "кот": 0, "кота": 1, "которая": 1, "которое": 1, "которую": 1, "которые": 1, "который": 1, "которыми": 1, "кофе": 0, "кошка": 0, "красивый": 1, "красная": 0, "краснеет": 1, "красное": 0, "красный": 0, "красоту": 2, "красят": 0, "крик": 0, "кровельщиков": 0, "кружке": 1, "крутят": 0, "кто": 0, "куда": 1, "купить": 1, "курите": 1, "курю": 1, "лает": 0, "лампы": 0, "лежал": 1, "лежит": 1, "лежу": 1, "лекарства": 1, "лес": 0, "летим": 1, "летит": 1, "летом": 0, "летят": 1, "лечат": 0, "лечит": 0, "лечу": 1, "ли": 0, "листва": 1, "листья": 0, "лицо": 1, "ловят": 0, "ложится": 1, "лондон": 0, "лучше": 0, "лучшее": 0, "лыжах": 0, "лыжников": 0, "любви": 1, "любимая": 1, "любимых": 1, "любит": 0, "люблю": 1, "любовь": 1, "любят": 0, "людей": 1, "люди": 0, "маленькая": 0, "маленькой": 0, "мало": 1, "маляров": 2, "марафонцев": 2, "маркетологов": 2, "марсе": 0, "маршруту": 1, "мастера": 0, "машина": 1, "машинами": 1, "машине": 1, "медленно": 0, "медсестёр": 2, "между": 0, "менеджеров": 0, "меня": 1, "меняется": 1, "место": 0, "месяц": 0, "месяцев": 0, "метро": 0, "механиков": 1, "мечта": 1, "мечты": 1, "минут": 0, "минута": 1, "мир": 0, "мира": 0, "мне": 0, "много": 0, "многое": 0, "могли": 1, "могу": 1, "модель": 1, "может": 0, "можешь": 0, "мой": 0, "молодой": 2, "молоко": 2, "молчание": 1, "моментов": 1, "монтажёров": 2, "море": 0, "морем": 0, "моросит": 2, "морю": 1, "моря": 1, "москва": 1, "мосты": 1, "мудрость": 0, "мужчину": 1, "музыка": 0, "музыкантов": 2, "музыку": 0, "мурлычет": 1, "мчится": 0, "мы": 0, "мясо": 0, "мячику": 0, "мячу": 1, "мёртвый": 0, "на": 0, "наверное": 1, "над": 0, "надежда": 1, "надежды": 1, "надёжна": 1, "наказания": 2, "нам": 0, "нами": 0, "наносят": 1, "написан": 1, "написана": 1, "нараспашку": 2, "нас": 0, "настраивают": 1, "наушниках": 1, "находится": 1, "начал": 0, "начальника": 1, "начинаются": 2, "начнётся": 1, "нашёл": 1, "не": 0, "неба": 0, "небе": 0, "небо": 0, "неве": 1, "недели": 1, "недель": 1, "недостаточно": 2, "незаметно": 2, "незнакомцев": 2, "нейросеть": 2, "некоторые": 0, "немного": 1, "неожиданностей": 2, "несколько": 0, "нет": 0, "неё": 1, "нигде": 0, "низкая": 0, "никогда": 2, "никто": 1, "ничего": 2, "новая": 0, "новое": 0, "новости": 0, "новую": 0, "новый": 0, "новых": 0, "ноги": 0, "нот": 0, "ночей": 1, "ночи": 1, "ночь": 0, "ночью": 0, "нужно": 0, "нужны": 1, "нужным": 0, "нью": 0, "об": 0, "обеда": 1, "обедаем": 1, "обедаешь": 1, "обманешь": 1, "обои": 1, "обращайся": 2, "обслуживают": 1, "обучена": 1, "обучения": 2, "обходят": 1, "общаются": 1, "объявления": 2, "обычно": 1, "огне": 1, "один": 1, "одновременно": 3, "одного": 2, "оказывают": 1, "окна": 0, "окне": 1, "окно": 1, "окном": 1, "окраине": 1, "он": 0, "она": 1, "они": 1, "опаздываете": 1, "опаздывать": 1, "операторов": 2, "опоздал": 2, "оптимизирован": 3, "освещена": 3, "осенью": 0, "оставил": 1, "останемся": 1, "остаток": 1, "остаются": 2, "от": 0, "ответ": 1, "ответа": 1, "отделочников": 1, "отделывают": 1, "отдыхаю": 2, "открыто": 1, "откуда": 1, "отправляется": 2, "отпуск": 0, "отцом": 1, "отчёт": 1, "официантов": 3, "оформляют": 2, "охраняют": 2, "ошибки": 1, "ошибок": 1, "парень": 0, "париже": 1, "парк": 0, "парке": 1, "паркет": 1, "паркетчиков": 1, "парку": 1, "партнёров": 1, "пасмурно": 0, "пассажиров": 2, "пациентами": 2, "певцов": 1, "педали": 1, "первого": 0, "первую": 0, "первый": 0, "первым": 0, "первых": 0, "перед": 1, "передай": 2, "передней": 1, "перейти": 2, "перемены": 2, "переносится": 2, "переулок": 2, "персонал": 2, "песни": 0, "песню": 0, "песня": 0, "петербург": 2, "пилотов": 1, "писателей": 1, "писать": 1, "письмо": 1, "пишу": 1, "пишут": 0, "плавают": 0, "племянников": 1, "племянниц": 1, "плесенью": 0, "плитку": 0, "пловцов": 1, "пляже": 0, "по": 0, "побеждает": 2, "побывать": 2, "поваров": 2, "погасли": 1, "погода": 1, "под": 0, "подарил": 2, "подбирают": 2, "поддерживает": 1, "подоконнике": 2, "подчинённых": 2, "подъезда": 1, "поедем": 1, "поезд": 0, "поездки": 1, "пожалуй": 1, "пожалуйста": 1, "пожарных": 1, "пожары": 1, "пожилой": 2, "позвони": 2, "позвонил": 2, "поздно": 0, "пойдём": 1, "пойдёт": 1, "пока": 0, "показал": 2, "показывает": 1, "покрыт": 1, "покрыты": 1, "покупают": 2, "поле": 0, "полезно": 1, "полицейских": 2, "полке": 1, "полна": 1, "полная": 0, "полон": 1, "получил": 2, "помнят": 0, "помог": 1, "помогает": 2, "помогу": 2, "помочь": 0, "помощи": 0, "помощь": 0, "понимает": 2, "понимаете": 2, "понять": 1, "попробовал": 1, "пора": 1, "порядок": 1, "посередине": 3, "посидеть": 2, "после": 1, "последней": 1, "посмотреть": 2, "поставил": 1, "потому": 2, "потребуется": 1, "почему": 2, "почти": 1, "поэтов": 1, "поэтому": 1, "пою": 1, "поют": 1, "поёт": 1, "права": 1, "правда": 0, "правдой": 0, "правду": 0, "правильное": 1, "праздник": 0, "предлагают": 2, "прессой": 0, "преступления": 2, "прибудет": 1, "привет": 1, "приготовлено": 2, "приду": 1, "придёт": 1, "приезжают": 2, "приехал": 1, "принимают": 2, "приходите": 2, "пришли": 1, "пришло": 0, "пришёл": 1, "приятного": 1, "пробегают": 1, "проверил": 1, "проверяют": 2, "проводку": 1, "проводят": 1, "программа": 1, "программистов": 2, "прогулки": 1, "продавцов": 2, "продаже": 1, "продвигают": 1, "продолжается": 2, "проездные": 2, "проект": 1, "проектами": 1, "проектируют": 2, "проектом": 1, "происходит": 2, "прокуроров": 2, "пролетает": 2, "просто": 0, "простой": 1, "против": 0, "проходят": 1, "процветания": 2, "прошёл": 1, "птица": 0, "птицу": 0, "птичьих": 0, "пустой": 1, "путей": 1, "путешественников": 2, "путешествуем": 2, "пути": 1, "путь": 0, "пью": 0, "пять": 0, "работа": 1, "работаем": 1, "работает": 1, "работать": 1, "работе": 1, "работу": 1, "работы": 1, "радости": 0, "радость": 0, "радуют": 0, "радуются": 0, "раз": 0, "разбил": 1, "разговор": 2, "разному": 0, "районе": 1, "рано": 0, "раны": 0, "распознаёт": 2, "распространён": 3, "рассказал": 2, "рассказать": 2, "рассказывают": 1, "расслабиться": 1, "расследуют": 1, "расти": 1, "растут": 1, "расцвёл": 1, "ребёнок": 1, "редко": 0, "режиссёров": 2, "река": 1, "реке": 1, "рекламщиков": 1, "ремонта": 1, "ремонтируют": 2, "речь": 0, "решает": 1, "решение": 1, "решения": 1, "рим": 0, "ровно": 0, "родителей": 1, "родным": 1, "родом": 0, "россии": 1, "рука": 1, "руке": 1, "руки": 0, "русский": 0, "рыба": 0, "рядом": 0, "сад": 0, "сада": 0, "самого": 0, "самолёте": 2, "самолётом": 2, "санкт": 0, "сантехников": 1, "сахар": 0, "сбывается": 1, "сбываются": 1, "свежий": 0, "свет": 0, "света": 0, "светло": 1, "светофора": 2, "свободное": 1, "свои": 1, "своими": 1, "свёжая": 0, "сдавайся": 1, "сдаёт": 1, "сделки": 0, "себя": 1, "севера": 0, "сегодня": 1, "сейчас": 1, "секунда": 1, "семь": 0, "семье": 1, "семьи": 0, "серверы": 0, "сердца": 1, "сердцах": 1, "сердце": 0, "серый": 0, "сестер": 1, "сидели": 1, "сижу": 1, "силы": 0, "сильный": 0, "синий": 0, "синтезирует": 2, "система": 1, "системных": 1, "ситуации": 2, "скажи": 1, "сказал": 1, "сказать": 1, "сказке": 0, "скамейке": 1, "скатертью": 0, "склеивают": 0, "склону": 0, "сколько": 0, "скоро": 0, "скорой": 0, "слабый": 0, "сладкий": 0, "сладко": 0, "следователей": 0, "следующий": 0, "слишком": 0, "слов": 0, "словно": 0, "слово": 0, "сложная": 0, "сложно": 0, "слушай": 0, "слушать": 0, "слышу": 0, "смеются": 1, "сможем": 0, "смотрели": 1, "смотри": 1, "смысла": 0, "снег": 0, "снегом": 0, "снежным": 0, "снимают": 1, "снимки": 0, "сном": 0, "сноубордистов": 3, "собака": 1, "собакой": 1, "собаку": 1, "совсем": 1, "согласен": 1, "согревает": 2, "согревают": 2, "солнцем": 0, "соль": 0, "солёная": 1, "сон": 0, "соревнуются": 2, "соседей": 1, "соседней": 1, "сохранён": 1, "сочное": 0, "сошёл": 1, "спасателей": 1, "спасибо": 1, "спать": 0, "спектакли": 1, "спит": 0, "спите": 0, "спокойной": 1, "спокойным": 1, "спортсменов": 1, "спорту": 0, "спорю": 1, "справа": 0, "спускаются": 1, "стабильно": 1, "ставит": 0, "ставят": 0, "стакан": 1, "станция": 0, "старом": 0, "старый": 0, "стена": 1, "стене": 1, "стены": 0, "стихи": 1, "стоит": 1, "стол": 0, "стола": 1, "столе": 1, "столица": 1, "сторожей": 1, "страх": 0, "строителей": 1, "строят": 0, "студент": 1, "стул": 0, "ступеньке": 1, "стюардесс": 2, "суде": 1, "судей": 1, "сумка": 0, "суток": 0, "сходим": 0, "счастливого": 1, "счастье": 0, "счастья": 0, "считаешь": 1, "считают": 1, "сыр": 0, "сёрфингистов": 2, "тайной": 0, "так": 0, "такие": 1, "таких": 1, "такой": 1, "такси": 1, "там": 0, "творческих": 0, "твёрдый": 0, "театр": 1, "театре": 1, "тебе": 1, "тебя": 1, "текст": 0, "телевизор": 2, "телефон": 2, "телефону": 2, "темно": 1, "теннисистов": 2, "тень": 0, "теперь": 1, "тепла": 1, "тепло": 1, "тестировщиков": 2, "технику": 0, "течёт": 1, "тихий": 0, "то": 0, "тобой": 1, "товары": 1, "токио": 0, "тому": 1, "трава": 1, "требует": 0, "требуют": 0, "тренеров": 0, "трубы": 0, "туда": 1, "туманов": 1, "туристов": 1, "тушат": 0, "ты": 0, "тяжело": 2, "тёплый": 0, "тёть": 0, "у": 0, "убежит": 2, "уборщиц": 1, "удары": 1, "удачи": 1, "удивление": 2, "уже": 0, "ужин": 1, "узкий": 0, "уйдём": 1, "укладывают": 1, "украшают": 2, "улица": 0, "улице": 0, "улицу": 0, "улыбки": 1, "умирает": 2, "умный": 0, "управляют": 2, "уроке": 1, "усеяно": 1, "услышать": 1, "успехов": 1, "успеху": 1, "утра": 0, "утрам": 0, "утро": 0, "утром": 0, "ухаживают": 1, "ухода": 1, "учат": 0, "учатся": 0, "учащённо": 2, "учеников": 3, "учителей": 3, "уюта": 1, "файл": 0, "февраля": 2, "фельдшеров": 0, "физкультуры": 2, "фильм": 0, "фильма": 0, "фильмы": 0, "фотографируют": 3, "фотографию": 2, "фотографов": 1, "фраза": 0, "футбол": 1, "футболистов": 2, "хлеб": 0, "ходим": 0, "хоккеистов": 2, "холодно": 0, "холодный": 1, "хорошая": 1, "хорошего": 1, "хорошее": 1, "хорошей": 1, "хорошо": 2, "хотела": 1, "хотелось": 1, "хотя": 1, "хочет": 0, "хочется": 0, "хочешь": 0, "художников": 1, "цвет": 0, "цветами": 1, "цветов": 1, "цветок": 1, "цветы": 1, "целей": 0, "целый": 0, "цель": 0, "центре": 0, "центру": 0, "чай": 0, "час": 0, "часов": 1, "часто": 0, "чашка": 0, "чашку": 0, "чаю": 0, "чая": 0, "чей": 0, "человеком": 2, "через": 0, "чинят": 1, "число": 1, "чистят": 0, "читает": 1, "читать": 1, "читаю": 1, "что": 0, "чтобы": 0, "чьи": 0, "чём": 0, "чёрная": 0, "чётко": 0, "шахматы": 0, "широкая": 1, "шум": 0, "шумят": 1, "шёпот": 0, "экзамен": 1, "экзамене": 1, "экран": 1, "экскурсоводов": 3, "электриков": 1, "эти": 0, "это": 0, "этой": 0, "этом": 0, "этот": 0, "юг": 0, "юристов": 1, "я": 0, "яблоко": 0, "язык": 1, "января": 2, "ясная": 0, "ясно": 0};
+const SPECIAL = {"что": "штО", "чтобы": "штОбы", "чтоб": "штОп", "чего": "чивО", "его": "йивО", "её": "йиЁ", "кого": "кавО", "того": "тавО", "всего": "фсивО", "ничего": "ничивО", "сегодня": "сивОдня", "конечно": "канЕшна", "скучно": "скУшна", "яичница": "йиИшница", "скворечник": "скварЕшник", "пустячный": "пустЯшный", "пожалуйста": "пажАлуста", "здравствуйте": "здрАствуйти", "здравствуй": "здрАствуй", "чувство": "чУства", "чувства": "чУства", "чувствовать": "чУствавать", "солнце": "сОнцэ", "солнца": "сОнца", "солнцем": "сОнцэм", "солнцу": "сОнцу", "сердце": "сЕрцэ", "сердца": "сЕрца", "лестница": "лЕсница", "праздник": "прАзник", "праздники": "прАзники", "поздно": "пОзна", "честный": "чЕсный", "честно": "чЕсна", "грустный": "грУсный", "грустно": "грУсна", "местный": "мЕсный", "известный": "извЕсный", "радостный": "рАдасный", "счастливый": "щислИвый", "счастье": "щАстье", "мужчина": "мущИна", "мужчины": "мущИны", "мягкий": "мЯхкий", "лёгкий": "лЁхкий", "легко": "лихкО", "бог": "бОх", "все": "фсЕ", "всё": "фсЁ", "вся": "фсЯ", "всех": "фсЕх", "всем": "фсЕм", "всегда": "фсигдА", "везде": "виздЕ", "щас": "щАс", "сейчас": "сичАс", "тысяч": "тЫсяч", "именно": "Имэнна", "кофе": "кОфэ", "интернет": "интэрнЭт", "модель": "мадЭль", "тест": "тЭст", "текст": "тЭкст", "компьютер": "кампьЮтэр", "проект": "праЭкт", "синтез": "сИнтэз", "нейросеть": "нэйрасЕть"};
+
+const TAG = { 'п': 'p', 'б': 'b', 'т': 't', 'д': 'd', 'к': 'k', 'г': 'g', 'ф': 'f', 'в': 'v',
+  'с': 's', 'з': 'z', 'ш': 'w', 'ж': 'q', 'щ': 'W', 'х': 'x', 'ч': 'C', 'м': 'm',
+  'н': 'n', 'л': 'l', 'р': 'r', 'й': 'J', 'ц': 'c' };
+const SOFT_PAIR = new Set('pbtdkgfvszxmnlr'.split(''));
+const IOT = { 'я': 'а', 'ё': 'о', 'ю': 'у', 'е': 'э' };
+const VOWEL_SYMS = { 'а': 'a', 'о': 'o', 'у': 'u', 'э': 'e', 'и': 'i' };
+
+function has(obj, k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+
+function extractMarked(raw) {
+  const chars = []; let stress = null, vcount = 0, pending = false;
+  for (const ch of raw) {
+    if (ch === '\u0301') { if (vcount > 0) stress = vcount - 1; continue; }
+    if (ch === '+') {
+      if (chars.length && VOWELS.includes(chars[chars.length - 1])) stress = vcount - 1;
+      else pending = true;
+      continue;
+    }
+    const c = ch.toLowerCase();
+    if (VOWELS.includes(c)) { if (pending) { stress = vcount; pending = false; } vcount++; }
+    chars.push(c);
+  }
+  return [chars.join(''), stress];
+}
+
+function lookupStress(w) {
+  if (w.includes('ё')) {
+    let cnt = 0; const pre = w.slice(0, w.indexOf('ё'));
+    for (const c of pre) if (VOWELS.includes(c)) cnt++;
+    return cnt;
+  }
+  if (has(STRESS, w)) return STRESS[w];
+  const w2 = w.replace(/ё/g, 'е');
+  if (has(STRESS, w2)) return STRESS[w2];
+  return null;
+}
+
+const STRESS_SUFFIXES = [
+  ['овать', 1], ['евать', 1], ['ировать', 3], ['ация', 2], ['яция', 2],
+  ['ение', 2], ['ание', 2], ['яние', 2], ['ость', 2], ['есть', 2],
+  ['изм', 1], ['ист', 1], ['истк', 2], ['ическ', 3], ['тельн', 3],
+  ['овка', 2], ['евка', 2], ['атор', 2], ['ятор', 2], ['метр', 2],
+  ['граф', 2], ['ура', 2], ['ажа', 2], ['ент', 1], ['ант', 1],
+  ['ия', 2], ['ие', 2], ['ию', 2], ['ии', 2], ['ое', 2], ['ая', 2],
+  ['ые', 2], ['ие', 2], ['ться', 2], ['тся', 2], ['ить', 1], ['ать', 1],
+  ['ять', 1], ['еть', 1], ['нуть', 2],
+];
+
+function guessStress(w) {
+  let nv = 0; for (const c of w) if (VOWELS.includes(c)) nv++;
+  if (nv <= 1) return 0;
+  if (w.includes('ё')) {
+    let cnt = 0; for (const c of w.slice(0, w.indexOf('ё'))) if (VOWELS.includes(c)) cnt++;
+    return cnt;
+  }
+  const st = lookupStress(w);
+  if (st !== null) return Math.min(st, nv - 1);
+  for (const [suf, back] of STRESS_SUFFIXES) {
+    if (w.length > suf.length + 1 && w.endsWith(suf)) return Math.max(0, nv - back);
+  }
+  return Math.max(0, nv - 2);
+}
+
+function parseSpecialStress(sp) {
+  let clean = [], sv = 0, vi = 0;
+  for (const c of sp) {
+    if (UVOWELS.includes(c)) { sv = vi; clean.push(c.toLowerCase()); vi++; }
+    else { clean.push(c.toLowerCase()); if (VOWELS.includes(c.toLowerCase())) vi++; }
+  }
+  return [clean.join(''), sv];
+}
+
+function consonantSym(ch, soft) {
+  const tag = TAG[ch];
+  if (soft && SOFT_PAIR.has(tag)) return tag.toUpperCase();
+  return tag;
+}
+
+const SIMPLIFY = [
+  ['сч', 'щ'], ['зч', 'щ'], ['жч', 'щ'], ['тс', 'ц'], ['дс', 'ц'],
+  ['стн', 'сн'], ['здн', 'зн'], ['рдц', 'рц'], ['лнц', 'нц'], ['вств', 'ств'],
+  ['стл', 'сл'], ['ндск', 'нск'], ['нтск', 'нск'], ['здц', 'зц'],
+];
+
+function analyzeWord(raw, next_first) {
+  next_first = next_first || '';
+  const [w0r, stress0] = extractMarked(raw);
+  const w0 = w0r;
+  if (!w0) return [];
+  let stress = stress0;
+  let w;
+  if (has(SPECIAL, w0)) {
+    const [clean, sv] = parseSpecialStress(SPECIAL[w0]);
+    w = clean;
+    if (stress === null) stress = sv;
+  } else {
+    if (stress === null) stress = guessStress(w0);
+    w = w0;
+    if (w.length > 4 && !NO_OGO.has(w) && (w.endsWith('ого') || w.endsWith('его'))) {
+      w = w.slice(0, -2) + 'во';
+    }
+    if (w.length > 4 && w.endsWith('ться')) w = w.slice(0, -4) + 'ца';
+    else if (w.length > 3 && w.endsWith('тся')) w = w.slice(0, -3) + 'ца';
+    for (const [a, b] of SIMPLIFY) w = w.split(a).join(b);
+  }
+
+  // units: ['V', vc, after_soft] | ['C', ch, soft, gem]
+  const units = [];
+  let i = 0; const n = w.length;
+  while (i < n) {
+    const c = w[i];
+    if (c === 'ь' || c === 'ъ') { i++; continue; }
+    if (VOWELS.includes(c)) {
+      const prev_c = i > 0 ? w[i - 1] : '';
+      const iotated = has(IOT, c);
+      if (iotated && (i === 0 || VOWELS.includes(prev_c) || prev_c === 'ь' || prev_c === 'ъ')) {
+        units.push(['C', 'й', true, false]);
+        units.push(['V', IOT[c], true]);
+      } else {
+        const lastU = units.length ? units[units.length - 1] : null;
+        const after_hard = !!(lastU && lastU[0] === 'C' && HARD_ONLY.includes(lastU[1]));
+        if (iotated) {
+          const base_v = IOT[c];
+          if (after_hard) {
+            units.push(['V', c === 'е' ? 'ы' : base_v, false]);
+          } else {
+            if (lastU && lastU[0] === 'C') lastU[2] = true;
+            units.push(['V', base_v, true]);
+          }
+        } else if (c === 'и') {
+          if (after_hard) units.push(['V', 'ы', false]);
+          else {
+            if (lastU && lastU[0] === 'C') lastU[2] = true;
+            units.push(['V', 'и', true]);
+          }
+        } else {
+          units.push(['V', c, false]);
+        }
+      }
+      i++;
+    } else if (CONS.includes(c)) {
+      let gem = (i + 1 < n && w[i + 1] === c && !'йцчщ'.includes(c));
+      if (gem) i++;
+      const nxt = i + 1 < n ? w[i + 1] : '';
+      const soft = SOFT_ONLY.includes(c) || (!HARD_ONLY.includes(c) && nxt === 'ь');
+      units.push(['C', c, soft, gem]);
+      i++;
+    } else {
+      i++;
+    }
+  }
+
+  // voicing assimilation / final devoicing
+  let right_voice = null;
+  if (next_first) {
+    if ('бгджз'.includes(next_first)) right_voice = 'V';
+    else if (VOICELESS_OBS.includes(next_first)) right_voice = 'U';
+  }
+  for (let k = units.length - 1; k >= 0; k--) {
+    const u = units[k];
+    if (u[0] === 'V') { right_voice = null; continue; }
+    const ch = u[1];
+    const is_last = k === units.length - 1;
+    if (ch === 'в') {
+      if (right_voice === 'U' || (is_last && !PROCLITICS.has(w0) && right_voice !== 'V')) {
+        u[1] = 'ф'; right_voice = 'U';
+      } else right_voice = null;
+    } else if (VOICED_OBS.includes(ch)) {
+      if (right_voice === 'U' || (is_last && !(PROCLITICS.has(w0) && right_voice === 'V'))) {
+        u[1] = DEVOICE[ch]; right_voice = 'U';
+      } else right_voice = 'V';
+    } else if (VOICELESS_OBS.includes(ch)) {
+      if (right_voice === 'V' && has(VOICE, ch)) { u[1] = VOICE[ch]; right_voice = 'V'; }
+      else right_voice = 'U';
+    } else right_voice = null;
+  }
+
+  // vowel reduction + output phones
+  const v_indices = [];
+  for (let k = 0; k < units.length; k++) if (units[k][0] === 'V') v_indices.push(k);
+  const nv = v_indices.length;
+  let s_unit = -1, pretonic_unit = -1;
+  if (nv) {
+    stress = Math.max(0, Math.min(stress === null ? 0 : stress, nv - 1));
+    s_unit = v_indices[stress];
+    pretonic_unit = stress > 0 ? v_indices[stress - 1] : -1;
+  }
+  const out = [];
+  for (let k = 0; k < units.length; k++) {
+    const u = units[k];
+    if (u[0] === 'V') {
+      const vc = u[1], after_soft = u[2];
+      const is_str = k === s_unit;
+      const is_pre = (k === pretonic_unit) || (k === 0);
+      const is_end = k === units.length - 1;
+      let sym;
+      if (is_str) sym = has(VOWEL_SYMS, vc) ? VOWEL_SYMS[vc] : 'y';
+      else {
+        if (vc === 'а' || vc === 'о') {
+          if (after_soft) sym = is_end ? 'A' : 'I';
+          else if (is_pre) sym = 'A';
+          else sym = '@';
+        } else if (vc === 'э') sym = after_soft ? 'I' : '@';
+        else if (vc === 'и') sym = 'I';
+        else if (vc === 'у') sym = 'u';
+        else sym = 'y';
+      }
+      out.push({ sym, stressed: is_str, soft: !!after_soft, gem: false });
+    } else {
+      const ch = u[1], soft = u[2], gem = u[3];
+      out.push({ sym: consonantSym(ch, soft), stressed: false, soft: !!soft, gem: !!gem });
+    }
+  }
+  return out;
+}
+
+function phones(ws) {
+  const result = [];
+  const clean_ws = ws.map(w => extractMarked(w)[0]);
+  for (let j = 0; j < ws.length; j++) {
+    const nxt_w = j + 1 < clean_ws.length ? clean_ws[j + 1] : '';
+    const nxt_c = nxt_w.slice(0, 1);
+    const ps = analyzeWord(ws[j], nxt_c);
+    if (!ps.length) continue;
+    const weak = WEAK.has(clean_ws[j]);
+    let k = -1;
+    for (let i = 0; i < ps.length; i++) if (ps[i].stressed) { k = i; break; }
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      const in_str = (k >= 0 && Math.abs(k - i) <= 1) || p.stressed;
+      result.push([
+        P.indexOf(p.sym),
+        (i === 0 ? 1 : 0) - 0.5,
+        (i + 1 === ps.length ? 1 : 0) - 0.5,
+        (in_str ? 1 : 0) - 0.5,
+        j === ws.length - 1 ? 1 : 0,
+        weak ? 1 : 0,
+        p.stressed ? 1 : 0,
+        j,
+      ]);
+    }
+  }
+  return result;
+}
+
+const LAT = {
+  'shch': 'щ', 'sch': 'ш', 'sh': 'ш', 'ch': 'ч', 'zh': 'ж', 'ts': 'ц', 'th': 'с',
+  'ph': 'ф', 'qu': 'кв', 'ck': 'к', 'kh': 'х', 'yo': 'ё', 'yu': 'ю', 'ya': 'я',
+  'ye': 'е', 'oo': 'у', 'ee': 'и', 'ai': 'ай', 'ay': 'эй', 'ey': 'эй', 'oy': 'ой',
+  'oi': 'ой', 'ou': 'ау', 'ow': 'оу', 'a': 'а', 'b': 'б', 'c': 'к', 'd': 'д',
+  'e': 'э', 'f': 'ф', 'g': 'г', 'h': 'х', 'i': 'и', 'j': 'дж', 'k': 'к', 'l': 'л',
+  'm': 'м', 'n': 'н', 'o': 'о', 'p': 'п', 'q': 'к', 'r': 'р', 's': 'с', 't': 'т',
+  'u': 'у', 'v': 'в', 'w': 'в', 'x': 'кс', 'y': 'и', 'z': 'з',
+};
+
+function translit(w) {
+  if (w === 'tts') return 'тэтээс';
+  if (w === 'python') return 'пайтон';
+  if (w === 'ai') return 'эйай';
+  let out = '', i = 0;
+  while (i < w.length) {
+    let hit = '';
+    for (const k of [4, 3, 2, 1]) {
+      const sub = w.slice(i, i + k);
+      if (has(LAT, sub)) { hit = LAT[sub]; i += k; break; }
+    }
+    if (hit) out += hit; else i++;
+  }
+  return out;
+}
+
+const N0 = 'ноль один два три четыре пять шесть семь восемь девять'.split(' ');
+const N0F = 'ноль одна две три четыре пять шесть семь восемь девять'.split(' ');
+const N10 = ('десять одиннадцать двенадцать тринадцать четырнадцать ' +
+  'пятнадцать шестнадцать семнадцать восемнадцать девятнадцать').split(' ');
+const N20 = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто'];
+const N100 = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот'];
+
+function triad(n, fem) {
+  fem = !!fem;
+  const out = [];
+  const h = Math.floor(n / 100), r = n % 100;
+  if (h) out.push(N100[h]);
+  if (r >= 10 && r < 20) out.push(N10[r - 10]);
+  else {
+    const t = Math.floor(r / 10), u = r % 10;
+    if (t >= 2) out.push(N20[t]);
+    if (u) out.push((fem ? N0F : N0)[u]);
+  }
+  return out;
+}
+function unitForm(n, forms) {
+  const r = n % 100;
+  if (r >= 11 && r <= 19) return forms[2];
+  const u = r % 10;
+  return u === 1 ? forms[0] : (u >= 2 && u <= 4) ? forms[1] : forms[2];
+}
+function numWords(s) {
+  if ((s.length > 1 && s[0] === '0') || s.length > 9) return [...s].map(c => N0[+c]);
+  const n = parseInt(s, 10);
+  if (n === 0) return ['ноль'];
+  const out = [];
+  let m = Math.floor(n / 1000000), r = n % 1000000;
+  let th = Math.floor(r / 1000); r = r % 1000;
+  if (m) { out.push(...triad(m, false)); out.push(unitForm(m, ['миллион', 'миллиона', 'миллионов'])); }
+  if (th) { out.push(...triad(th, true)); out.push(unitForm(th, ['тысяча', 'тысячи', 'тысяч'])); }
+  if (r) out.push(...triad(r, false));
+  return out;
+}
+
+function phrases(text) {
+  const result = [];
+  let ws = [], w = '', num = '';
+  const flush_w = () => {
+    if (w) {
+      if (/[a-z]/.test(w.toLowerCase())) w = translit(w.toLowerCase());
+      if (w) { for (let i = 0; i < w.length; i += 80) ws.push(w.slice(i, i + 80)); }
+      w = '';
+    }
+  };
+  const flush_num = () => { if (num) { ws.push(...numWords(num)); num = ''; } };
+  const s = text.trim() + '.';
+  for (let idx = 0; idx < s.length; idx++) {
+    const c = s[idx], cl = c.toLowerCase();
+    if ((cl >= 'а' && cl <= 'я') || cl === 'ё' || c === '\u0301' || (cl >= 'a' && cl <= 'z')) {
+      flush_num(); w += c;
+    } else if (c === '+' && (w || (idx + 1 < s.length && VOWELS.includes(s[idx + 1].toLowerCase())))) {
+      flush_num(); w += c;
+    } else if (c >= '0' && c <= '9') { flush_w(); num += c; }
+    else if (c === '-' && w) { flush_w(); }
+    else {
+      flush_w(); flush_num();
+      if (ws.length && ('. ,!?;:\n—–'.replace(' ', '').includes(c) || ws.length > 26)) {
+        result.push([ws.slice(), (c === '—' || c === '–') ? ',' : c]);
+        ws = [];
+      }
+    }
+  }
+  return result;
+}
+
+// ===================== weights (base-92 rANS) =====================
+const PACKED_B64 = "JTlVY1dQeURLTydoP0g6Q1s9TVp9VTZKZSxyaFpPL0pye3t5PWt5JGwwKjIwVTxaXlhPWWgvT2pacDtVVjZdOldkPmVyO0slRSRqLWxhSiluO30vW35zOSFFd35tYkFBNFJTeWl6Xz0jUTV6K0NiWn0uITEyWT46VSwuMWkpYmcwY3RxLzlLcWF6I1BuNEJaeCQzNExQdWZsXyVLJV8rIWsoMig7MnIjZlNMOERBKz14SCt2a0M5Oyc9W0BhcndHVD4wcWNyZH0jJyVWXiwndFh7eHA1cypXfT5ianl4c3p3OFdAXXJ9ckREREA+SHJxQlV5TXc3Rld7KDhAVDomaVBlbHk9OkNOP1h6OzZ2OGNrUkdoKys9Om5pRHZMLUVXJHhoW2FFOGluKG9tWkZGcmAuU2lRUVU9NWZ1K0xVJz5fJlRNKCR6dGkmQGx1PTojQW5aYEZFdl5vJ1tpJms0PjEqWDR+KTZzZUB1TXUkP3BsV1FLUGNkV1hyKz1WWDJUPXB5RjRuWHBPWT9XbTxyZEEyNGhXJlpWcmFNNkF3eCg3VnddNXNQMSp9OyVKYi8jLmo4emZbU0xNL0YndC49OHE5SmtrWzJzMEIzWjs6YTltU2J4STEuKmZ7bFFGTHwzWzZuM0c7QW0odWcuXVs8djc+ZnY6P3dVd1hZKXdYSScnOFFnTXkuXVlpKF0uJngrMSFvJCQ+aTpSb1tHK11rUX1GN0dGYSxWUi8vU1FkQ1o0UElEIXI6aEJyXzw/REQ4cV95XyMxPy1pUDQwdkh7NWpWTT4lW3JDRWAubGpYb0sjZys3eHFtN2M1YSl2X106PEAvPXgkKGsoL0U1cT5+TClwdXdnL354RiRJOW5LYk8+NVVnNDBjei4obTUmI19Fa2hod2dARlswQFFBXWM0bH1ZKnN8al1xQ3V4Xz1Hcnd2VU1+bGpmLjwuRVdiPF9OLUZ4NTQzZDtsRiE7TV9FIzteNFBCZnt2cWltSFljSlhZcFd4a1Q3QzJRTFNgeVl3U3IwUV9wN0soJlJJNls2OTtCRGBLZXxHaShZNGMxSXFlQ2puVkolUn5fXlhaMHlJL1ZaVjc3RkQ7bnh7Z3owT0ExeCVsQ1lsbz5lQzQjbzc6Q08kR29IKEN+by8je0h4SEteUzRFLEtLTHZuWWFCPGZ2KFZfdzc8LkoyVTA8JTp8SCtgK0lNQGZmeT83O0poMXwtSnAhcSpdczB7ZElyNSthOyc5ayxga2VbK3s4ckw6S3BmK3QjeFMoU248QT9hI2dkVWtJUSwqbHBiYEU6RiEybW4zanROeFhUZ11SU28rSDMvez9razQuaDVhWCtXK0x8MWFBI0shclkuQXdfTWI7VlFIN2t9NjJWNlN1X1s/OGxFZC1oZChJPGFVLCQlbi1FVkI/O3N3dTpZXlQlaCRiJio2UD9ybXUlSFFxX11PV1YjJ0NJTmxpcDIvRSE4OTZ8VDJHMz1RNXx0TiVjUWxlbnc5NileTExbdjdlPVB3KihtQmd4WCwxITV5Tz40PjAwJkRAZXgrZWRIfVE7dncsblh4dWNVdFtWSW5eZ3k9J1UqfmdtditjW05KZXJmeD1jPmdnT0p3VUVHI09uTHVCI05yX04jITNrL147eWxSMzhRQXVwKGUuP2h8JmZqIXsnVDZIX3VDUUtkUnIsN3RUNyZ2UTtLaXR7aS0hfWtWbyVpRE1ZK2Q5SkI0TixwcSVme3BgZV5XLztRellyOz1QWU9kRzVfaUIvMUZ7JlJuV18zcSlZb2YmJC0rZCNpTz1bXjo0SkM4P3xTYUZsdEwuNyR8IT5JajRbfihpYTdmQC0/Zmx8PTJdYHMwQCY5fWB0MXUyJipTc2dbQyMqaS5pe05be3RvLClpSHVuYGhtPzFkbWhkXURyXyl9S0FKNHk7TWw5YVEuZm9IZEohJjglSD5xa21ZTHdsT0V4LTJQbFo1JndodlRKWkdMJ3c3XmdfXXAmOF9LdG46W0lHSTAyKTBZdChjMDRFXy1BKzdqfDRXIzcleEs8YEU1LVYueSFtJlVeWiRabmtpej9rOjJXbW9zSiRtQ2wwJ0JgX0M2PWJYUWJne1cvfFR3LSpWSTdXJn1IOGl7RHQhNEExbEc4ME1zc2VkMWNpWDUrVi8tI3B5d1R4N0Zlb2ZuWWhuJDxtQ3t0dyxyX3kjfDBvJ3JwflQwLzBUJnllNUtpSWsxb2M6N3dOJks1R0snKHQ7Zzw7SUBIQSw5PC0wX3UtIzVua2lyLmRfZ2ZifnF4U3BrZCtkPkk+S1VVX344e2FnWVkmN0p+Zygua2dZUWJzdiklITw7QFgkNnIrWj9DTys+RlMrPSQyIVQhaDx7eHooJyRlb1opZmdHQktvVyVzNC5XQG8oOiUjL19KWzkqXV14P1F9OUZRZW1vKC9pPT5kWFM+dnh+ZDljSEE8UzsqS1tTSFc2XidEQT94TkE8RDEjOntdazdkYHN8eXVxZEt0W0pZOD5TUUUsQzNyJU9aVTQ4PG9fQ2EoJkNsUkhyaVQ2cmNXQjtFeiF6Ln5DJUdtRDFwJSdxPU9vPHEycWcsSFQpdEpLMWtTMHkxdV5hdXt7SipaJ0doXVk3b0FUSGFbdEtVL35mXjZGdVEkb2UuODpbXzE7bD1uYnNbYUhwVC1HVkopLC88RjheJElAa3hAP1kuem0xSzw9SXlbRHg7blVBcF5fSj9oTFtxUmdLVi59Tk80dmc6JXUlL109Pmw5ZEo6MCprLzowN1V+RV8oSHgjRWRkVFdIRyN1ZUxoY3szUVV6PlZQelIzU0k0VyVzRVojIXt5eytPRmN8MmEvP1JYTFZ3cDBQSVIlV0xnd2EuelNad1JLSDVyLGdeVE84PUNWJiMvNE94SGskJjJqSTRCRUAqYHtRaX4jVVdvd2tZOSw1cU1ReV50YiNRaG1iTGZ3RmpuUiNmS2M1RnczMSwrTzF1RiVpWGEyS1dRJmMpMzM2U3RIS2F2Pn50NntYOG9sL21WIyNfJUVUQS4nNkNiMCFOblIxMyV9N1k+NEZheyNEZCFUfSZMb1k2amJPb2YhTEokWmF0QjBqYV0rcjU9WUlSI148QU8oYnp8X2JyQlJeW2orYmhEV3syOU9DLzFoRiZzJFBxYDxzRz09XUM+Mmx9ek1mSCZOPjR9XUAscWoseW5MKSknbHFRWUxVPGhubUYsakVzSHAwRktIaTswPGloeU1kWD0sUiVKNyFsVkk0V3g5cGY3Z3NkUHljWnhTTGgzZmw/TVpsdDcpeFZCMnVdWC5SYDNCNWMtOF9zb3hAeXwmc2RCJ1dbT295amQ7NytZLzp5YT14JEsxYCNgO1F1TWtAczpsMzAodG40JXxvRm0rZnlZSlcuL0c+SXpRMVg2eE9BPkgsYHNPLV1Vc0JsWnBVYilHKlFOKzg/dWpdR0U7fFZrQzxWUlhWQzA0dWJOLEExRXc5fSg8e0lkTkk0N3MzN107NnsxJG9WOV1kcj9AOH5IIyooVHUjVDh8V1glYTJGaiZHR3E3TUBWPUJpN1t7NS5ISi8ncm5+MHZAP3VCTHN+ejh7SWpqL3otPlRKMXBRMkMyZXgqVkswMHMmQGdPZzlYNSQqVD9xejhsRHc2JV1RfGFQS2ktXl8haWtvbSlIUGl2eEwjVmZoLTR9LXxFOEticj1KUlhzOkN6UHUxTSh4ZyVhPS4mZT8neG12O3JofXA7cDFPcUZLaH41X2JOU1h+TidJPCFPLWZkdU44T2wwLDFBODskJGA4dHlnejBuSSZtTGZIaFFgcSp7UWgtcmx9RGcjMWVfN1Y6fkJIdCtSTE86bEFfPkVMaWFLU2FEKlQpX3BqVnpFJ3csUVAsVDRrPTZ9SX4vczNRRi81eDkkKCdUcW5xfXxqITV8NENjbVojYnR6YD9lMlNDXnBRbHklcD97LnNLcG9nUFllNH1oK3J4JEszMDJyYVkkNWFAM0JGIXwwUnpoW1VNdjY1TEM9fX1BZ3M/SFkuW1RVODVKRV55NF0nb0k4LXw5cC00aUhgazhgZH1QOSEpYWUzSEVYPzU/OCl9Z3ZCcXdOK1FNLSpqTidocWolezV1M1g5TCFrciUkOW5NO2BMdV9raTQqV0Bpc19gTzIsLGwpMDAvUTZKbVh1OH0qMDIuODoxVGE/a1RRbGQnbUsvSTNkSjdXfHg3LGVpZWpjZSQuJj8vWTg/S1R0J2BOay48SiV3dWhkfX1FbzZsJGZXXz10fndWZl1gdXMtJWkwK2RxJzFNXmVORCwhJXt4R3dWZX1pVzROaEY+NnBjfEV0WzMrcn1dcXFUbl83OXtUPDstVSp1J25fdC9qT3x6VWxWZGdiRzRHK0Z5djM5WkptIVMybE9wMlRIYDJ2JHk1dzF+OSVQcTVsL0B1ZmFrPm9SPzJuLFtnLXR1WzkyZzlSUDVFeGgpckspST8rO2pQOUh0SUo7VjJXYnJ1S1ptJyh4QDM8ZyN1J3hCb2FaRj5rJjZBTTQjeFdYWVd+cm5bSilufF55WXxKZ0BtYl43VCdwOFF7Y0s4eDE4fD4yRlNNJml2RFVAI2ZJRSUnND1AW2lxe1Z0V14mejk0cSE5RWpOPVorXVpRbFIoW0FISFAvfTYnR2ZEfUckVnEoXTdLVX5haWlvNSxRLEE0WmdWdXFhbDh5N0JjSFg7enIsNk15YDsyV2lvaCcxVFosWFlhLStWczsvKl11L218LmZvKGZYX0xfXSkmLmxpd25SZjw+RkM2Wnp0UVV7V2YpTjdDXmNfXykhfFZxZCNKO2k9fEtNM0JOXXopdT5xSEEhQ34meC5hLG9COjQhYW9BfkVhQnhwTHJ5b3Q+Y3N2NEQxemooSk9ILCF6OmxgPjJ8LUBwcWYtQipNbys9YmVYJWV8PjtHVGRBT31vQCdWPlshWXxFPT4tW1M5fmlfX0t9M258fmJfZDo2WWcsNHo0JD5iUF94RSdWS0lZPFInUjIxIV50L2pROi84QlQ6ZzMlQTlpe042YyhEM25mMn4rYy4wNz1JUlUkPG0pbnFsN3RgRTwzUzphRl1xd3dKITVfbkYnW0F3fjp6Tyh3ZnlVaVVAVHZkNWlqXWZQRm8oIXl6Zig9ck1VbmtVY1JYXShBPXcpK3ZGNllJJWJNW2p5UDYxMDsjOH5ibjcvUy5fTz41LCxjOVJXRmZKKVA9aV1vajh+bWVqaTw1Plp0VzpKQW1iQ31sZz5vN0VZLWNAVHNuQDZoIXRvRUFaUisuekVQekMtXURbZTw7eT0/KTVpSzBmUTtjVTF8MFBPVnVeVHx2Q2pBXndHM1B2JTZrR1k6a3cjSTl8YyFrUGdDUDAxRj9EVX4pR11ESENYX0QsMkFwTG5mTWYkTiFNaV1uWTZgWHx8a0E3JUFpb3lUKmMwTERIcVA9RDZmXSpXPlcjYUEnNWAle35Fe1kkMFBsKEEmVFMmSSo6TD52VzQ0ZHtgLkooI3gxSDBwTlhaOFtJYXhmRjZSWl9qK0BeNUg5O01uMCg+WVsobkpuTnUpIy9UKDlta1tfez9kI0dEM3RBJ0JiNW5SI3NoY0NXRjFILmAkVWBibEc4fDtmXyExRCldcyROOmRpKXNFPExUI0thejdKX01+SEU1Ky47OkkmV3gvSDAuKD5FfE1yZlkvb2NyNDRiZUs9ai4oIyhHVzVIclhTMUdYXlBNKFMvSlFGV04hdEooeiFeS1BRTVdFLEA8NltJQGFta1VBY2JVMmAnZFIvP2EyYl13SlcvRDdvISVxOGthPzwqd2RuMVclfXchW1NJUVtJVW9YXWpzQGlxWnNASSNeNUV3WkphSmAoTnN7SzBEL1V+aVVVMzI7bXlRciRgP1FVTTxtNnYtUjB8STg4bHx+YV4/fWY4Vj1aPjwrS3A0TEM9YT4hV2BuUn0zWHE3VEZzKDFUb1ZkRCZyeDZXWjo1OFU/c3JtQlJCUHR3VVgrYGpbNjhYNy9aNydMQUtpK0V6R3h3bGNfPVM2RD1pUThNW2l4ZVhWMlVQdG0wNkMnTkNWQkJ1WypdVStYdVUxPTIwMmloL2Q9P1pQQEZVRzJHM2B+W2k9IylJKWxVUjQramo6Vnhhei89c202enI9ZnY3TD1vVUVwKUIsfnlbZDNsJi81Onp9ZXIyQiNXUE05bHZuQ0RdYTZ1OHFhN0dKPlBxaSlReydLIUVeQ2JtM0ptfF8lSSM8PT5KLGVjd3x6czksOiZkXndfVyhSWidBM20vU1YoQjA4QENpTmhTVG1OTCgqQzlIVHlBZS1YPTpdfjhRYyFOJWstW2koST0qMFh7QCsoZzRddzQrM3Q1MWw2Z2FZenBrSkFOJiw+JlczKkxVZkw/O01NcyVgT2l9fV9wb0VDVnxJY21nVE1Ddyc3RjUpL0hsZUp8clBsKmhgKEZjOCZFNCtwaWc+OWxrWCwqMnw+NkNCRlpANT5oKDJYL2xbaGBpPyt5L0MjOGpzbSRiTzxbMUUnW1lmaTVpZlcsRlpeLmZgM19Pbk0yLnVKNVchVkhCOSN6K1MoPytbWDNlbilXU3ZqJHRgPHNSZEYoPGBGQSdHd3pQUix3Wn4nKllWSER2YUg/M2NJPj9QKzlwSU97TVBgc0YqM0E/VTJgbDUqPDQ6Tk5rJy1qeGdkWk8oVXY3PFYtTHE0ek1sIVNYQTNiJ1hrVHFTNkVJVy4nN0BuQVt2NXVPTTQ2LXwkTVVzYTNGSFA7fTZVaWAtNU5iQjVrclcqc2h1Smk2KTtqYTRZQVtRd1M/R0RAOTcrPDZzUVpiS0NLa3FyQS95ZDNmU1lFXyg1eUpdfFVnVkInPjtuWyZOfXxJR00hTEFII1soVSs+dVVjUUZMOmJUPWFPQE0nRSZ9YH1TbUI5dDR5OXJTI15yP1JOR2FiPjBlUHdIKHxTJ3BzRzg1PnRFdUEnR3ZUTnZjSTkqbiF6X2tqbGokI2ppMDkpdH5eI15wfG0rOUNpKU4lRGFCQFA1SChyLyldYk8zWV5ySXc2QVInQ20pSlhLZWJkYEF5NC5XNi1nakE7eUNYdVlkXUZVcVNjPHpPU1k1I0c2N048P3tHQ1V3MEtvY29tV0lVU3lCYXVuLkl8ZF5yITZEOXpidG5xV1R5SUB7JmxsI1BEU2t8d2dfZnlodip+d212RDRwW0FINmNxLnAmTz0rMStwYTQkQGJOI3xraz1YeVRaO0xseTRmOz02QiskOyZvek9XS0EvLXFqVTUjKWkjfjZpLHFZa0pxPHFpN29SV3p2LXFIUG43S3xaajJtc0Z+Ty58Oio1fCMlaF0zYFFRPWpdakI/aWRrTX5oYHBAUmU/J0ckJk5vRU5YVEBCeHl9JGVGUDh5LG44QG88dHRXdkpuZisxSV8lSio8QCk0cSc8V0FmPGphQE85MDQ9fT0tKnRDJGBzY3R5MSZrO3gkUnt9TDk/dTZSanglZ2R1ZHw8SzNVdFU4LCUqVSNuJ30wfkVpW1Z8TjpWeFhlMiU1Jm9jV30rcC18K0t6WFdeKjpPIUs9Rn5bUVVMUSVyOlAsdjkpcCVGfC1AUFtNPS87MzpmOWVuPUlqVSxMRWtWI3dIa0o7Sm5oPlVTOCxEPmwzPjVxVHg3VH5rN2khI1BTTGA8JWBoVDRyejc6YGJsQFVYYz1NNSdjRClqNFVfTFReWi4rUVhSOmgsQC02QCR1Wl1KcnlgOSMrS2VRI1o4K099TFVfISlNYFVHeitLVU01cEtMX1lzejBGVltAbSssMnZLVmJNOEk3Qld2fE0jciF3RTVnWVYlSDkzamYzOFsnQ19QfUpubk9gby0oLikuNEdBJlg4MTdXbj9MKCs7ei1bPCcsK3NkOHpOMEhCLn1uQlR6L093XSYkIzhmKFJ9MH1wXSY3fF00YVg1QTdYNDd6OFAzO04rV0RCTmhVLmNdMEI3Si8nI3NxdHFsNVJBeWV2Z1l7W0Y8TFpKenNeTF4la2gzO2tCLExsVykmZlgsfjxGTVokb2FhOkFRN11nXkNnZjN7e1VaLTM7S2JiXXMhK1lzNDBVMkY0MEdqIVZ6OlhgeyppXVRIdzhFJnEqPUxPOTdoPU1Qd3g9J3c6ZSVwO107dWoyQC10S3xiMXtQR151WDB7OT9fXUN1Qz1ycU5YfHU3OTgxKl83XyEqVWZWTVswODpySGU5P2phZidoSX0wR0xgUnk+PTBpdjV2WEY+YVQrVFJMamMwLTk+XzpiV1ovLCw4SklrJSlLU0RXRjg/O11aKFIkYTx8aW5gMXdtZD9PXVQ9WHFETE9mY0RacEVBYWJKOjZ8IXs8bUhOUn4wbEoyPiFVcyc3O214MCpNLjhSOX1OLmYqQSZpQnlrXXlBZig+RU96Xig8YkMxPS9eOTtRLn5BOHkkfUMhVzVPbi18WC5sTmU7QUt0WCFrTjI/akxsNH1efj9dI2JHYztnKWxQT3sxY0N3Zm5PfjJDPkorb1UwMC5PZ0UjZTJMe1QsaU1jUXcyMyxUJkAuW3IhXktnbXR7ND9eUyVjW01RNm86dVhCOHEtUiVBbWE2ej4ocUxRcXhScEJKbWJeRnU/SllwJyZmRl1FJyUuOmsnNEdqVDYzVm5ESlt6cipZRlNgNGR7RzxjQ1NqSEdwdUtwKjcsKFZ6SCw9fSRmeX5JV3Y9WyhHRj90TUoneiNEYntOT3VrQ0V0YUAuQ2xJL3p1VVI4OGRFRWNNa3ldLEhgNkhAW1UuK3N0alBjN08wVDJnPX5jYyNaemFgQWpwJ3FATiguWFV9cmNuLXZgcUQ+Q0dKLCRbTEZeNWxnczIkWCU7JT84U1JBJVhna1YhWHl+YltESSg8cDdLeEx8eVhATHU9OnxLL2g6YHxGTSRiXiVNY2JkYUJ5R2UuWlVENjRnW2hLWyQwfUB5YjcsYzd3R1ExQjIkOWwkVGJNYW04XVdgJ1IpZEQ1MDwzLGV1J1dfLjZBRF5Cey1NLWRfUGFlfmw1QE8qK1BIJHc/KHJ0T2FOfmZGbWpSdDJEdkpTPzpCe3smfHdtRiVYUGY7L29Ob05ZISVsI1R4RVVwY2B7MCVoS1s3RnF5UGFrfTd4eT4nK3p3bUZ2dH1WIUs+LT5AQHxWcGwlNUpidzxIeHQzOX5SXlFsPy1gcFk3XmZGOUZqcW57bHE9Z34lK1ouYDdOK0EmKGlKWSp2cnBqcDh1TFVQXzA1fGhfLFgyQnwoPm1HKid4RDchYTlLW1c4aXdGcDo3TkNQPzJWNFlvRH06OWVlWVsyMXpGcm9BYDA8KGVOLV82J34oJ3wmaTZlPE82QkUnTm9AOEMmL3d5IyE2Z3RULjo3NFk4JiRxQmNMSHh0P2heV2YvcVdrVVBrJWdHQS8/PEI8cTRab0o9YVc/dyR4RkI8NC1bTUZZKyliJFBYbWp7TTt1aThfKFlBSDc7OUw1O1pFTC9ndT9XdGNLY3tyPE4mVyplLDxwcXA7YFJJTVNFQFRbWD1NMzlELUhZM08rdTMvLSw8KilaUlpVS2wzU2VOUl14a0FIXXh2MDZ7amNESld6YmhCNX1vP0hQLEZKVlBTRV80NSx4dG80cHJddm9URDAwWnJBIWBHJ1VeeyE2JzBWQCRMenxRX3o1JVJEfjN4K0t2XndSS0xlLV43Vnc4YCZFfE1UdD48aGE9JW59YDJAJSZiMjl7V3k7NV4qa005JWc8UGNPVWw5aXFaay41ZWZefX1kLFt4IXEjQnVLRU0yMnVIY0BhRzB2eE5FYC1xbzs0KGJaQCghJVdJWnJGaGV3PDR+XidVJVQoTHRjLlNwUWM/dWNwfi4lKnF8KkldYVRAeTVNWGQkJEpxK0AyOjZOOSdHPEV5Y0V8L0MnK2RPKzg8VHs9LUd4W1ppUHh0al8nM3tGW3FvTFtVQk9IWSw6TkNgaWJ9e2xASTUzKyEoKHtZeSVdSChzYydANWR0JyFUO0RFWCdvRFhuO1M8KT98dC0pby9zXl8uQT1GenBFdjJwPzBBbDplOkM9eyFlTjtiR0d0WS8pVzhLelAxQ0BCV05dZy5gd1IvXjUrTWhlQ0pbK05WVF1SWHFbIUh5X0BmLlonNU9sIzwyZWNwW3l5UFZ4UDdZIXRbd3Rle1R2X0k1MHc+RiVpSD5EbltHKnRwbGJGd2t5a2ZXNFgrUSdJMy1aJm8xJ04ob1F1WlBJL09aJFpRYjAjZnx7fHQhJFcmMC5wL3hnZHJyLUpGMX5QS28lSG5OaENiQVkmR3FASj1NfmBjciVNSkRXLUp3YHtjKEFKdz5FSkcqUTxmRlhFdzBlM0JiYFRpaj8/QlFUZzY6Sj4mX1RuU3dubkczeTlOKnwhT0EwMnwoLWNOd3RqWjNCQm84T1RbRCo5RWZeJmIrLSF9LHhyX1kta2IjJk46Z08rbTg3YitAWntkMyFsb1IzYipxPkNYeSZYZlBBOT8sOm1AVFpOalN7dTtoSCVxeHhzPT58OTJ4NTFmZ2piZE9kPTsuLD5NS3swRzlBeTxTP0BbREI7J3wtYEVWcWs4al4tTVVdRDc0R1VkMmktISZ3IzVxW0wjMiYxbWR5X358NWhVPm4zKVJiJSdDI0xeMyt3Yy8zWlEva1ZqSiNYZkJkeV1rU0ZQdU9SYEhNJnY7ZmJzbGt3QU8jK2laUEk3dzxrKDNWOi9hTEV3KGtAPDp7dkVENztCZn5sR0JaS19qXWpSN3gjUD4+NmxFJEYqZixDNGQjMVFBXyFya15gbnQtYW5BX0hDN144NXklbSYwI1lZRktmWUYlTCluaT1EKEVmKlRycFAueSlVXjFSOTZORyo6e05RNndKVEQyKVFsdy4vd2BMQGZ7KF1ofGJ9PE8lREZhMHtOZn1sMjcwJ1A1cCRyMjNPd1dWP2Q3cU80Wig5Pj1nbXZ6NzEtcEY0QSYnLDBDNUpeOTBFd01pSU1kVEUyVEssVycmN3JXYz5VeXdsLC47LEI5XmRqVnFSMUR2W0JUTkFJZj9UYy1qejdvMSEyay8xIUFeJ05jM25FajRkKjAkP2NFOzdNZUd8bVlJZSY7d0h+WHU5bmAhQi83MyhOaUw1Qit3WyUqKlpndSl9JmRuQ2VOLnQoQS0wJmpzODI5alQ+PkROWXA0YGc2ZHpyOmhgZ1FraDlfMGFAViMjVno0SCRfRlc4TC5hZ1FgWldJdlNfLyc/QXk1eitsQGBILmgwdEZeOn0mZGE0SztjWm9AJjVye0c1UFh8MihEVFs2OlZwPkYwTncxfSVBfHR1azVnWEAhTTs6NTQsIS5GfUd+ey98eG07QlBIJ2YhOH1VYTdFPUh2bCxJaHp+NF4/UjJ2VGxBVDpQYFQuOjtXNyR6UHJoVVAtTmxwV3E0QFBeREl6TzxicD93bXJzQUVlN2NRVzc5Q2JafClbJ1JWQ11ZIypyOWs5JlI/YTNTOCNNP1R2ZVJfXlAjLWZfNjYvUDlubzdsVEo8JVtYV3kwfVl8fXojYjMwPytAKzFiN2ZlM0Rgdi0sOndCPy1mXVV3UGo8SXtsT0cnXXAlZEZKblFxJi1PZj8pJ2JLUFM/JFdoOHgmO0BMIWt2VDNePVtoO31ZOndtfnFQUjFRUixMWlFVWUIuUjB9PXpUP24raWZgJ1hfNlRyYSZMbVguOjAnW053RWlFMn43UW5DeXM8OjgxYzk1W1FIYUlOKnhCMTFGZnUwWyFzVTEjP2c4anIxbm1IaFUrb2VtTF5BUGsnYzotZV5Ia29+YiwpZkxxSXpsbFpBYSVSNXhPQ0AndmcvJUVkRT4xTF9LN2hdRmw+Xmw8MEczdGxXQD4qPS5meXFMcDw/VSdILE11Zk58RmtVVUQzNSxYZUZLNk8hWWNacV05LWtkMG05eWhIN0VdTXcuOXRyPTJNQEJ1UnNUbFUrfEFCO0hkWEpWOXMsMWI+fC9seTpfbSYnYkRGYXopNUNBSVtSZmV1Vk5VIV4hcnZNQ3lTd1I+WW5WPkApez99JzQ7Vj9NJC1xSCpebTt2QF05JihqTFBAOSVvVkBSQUM1eUw/S1Q6Q0Q1TmF+cHwrfiFfcTw+IyNuQSdFU3BXJCxRdUMjRyhibnJbV3VtWyl4KC96L2paWzV4SSplNXttOj8yJSt3Om8/c0JzSFlkM19FKT5EZjk9OiVIQTwjJVBbJHRZdlRVfkshfkkpQzhVXTEyPmhWV3prUkBRdz0tZlY+bC9UQSVDWU1XUW5sXWdZbT5qVyt1TzFEQWBzcW9Ma1AvYi54Qix9WW8qcyMlVmN5bVkwSyxgL288QjI0bmh9JktJX14mfDIyNmQ3b0hEbjgpcWdiX2dDbSovbTNVZ1FvVlJJbXRoX35gbzc8cTlKQ1JHXn1hQUNKek5WbFpEOStwWmptQF5sYEh2U3pjPWs4ZyVhYCsqRDFSVEI4cDBGJGtWUk82en18Typ2fj5BLixLW3JOKTdMfH44Kjw3Xm5Nbyw/Xm9PWWdjTlFkOUJyeylhPyhReStsU1t1WFI7dC5abixeLH5FZ3k2eixjanlCR0VFSXFVckcjaFRoTF0jKl0jJVczcHtbOSk+JH0nVCZQQU1ZYixzeVk2LGxRLXNhV3VBbjdlXlMpOzRIejR2fGhXWTh2LmJRNSdTdD5CfXcqP1tAOnlfdyRnbmBGeldJZDk5UnY4aVQqencsUCUzTWJDbWs8VjYucGIveUAoKCNTdzBwS3E4Zj5MXnA8MlowUWBJPjthPHhwTUNZUChvfVkxWEQ/d3UyV3oxJDdjWnxiKTpFMV9fXSQxKnR3MHY+NWYnWCtdOTk2fW5HSV9eTSRpZHJmX2N+ajghPEZWXUtZMWo5cn5aXiZveSlPM0dCbk9bbXViKiErWmU7KyNLe3U+e0dveTc+O2tXZC0uV2AjVXpJbm92Uz9xWShJWWcrYUY5K2kxV1VWbnVxR0R4P3gvd1V9TGZrckcpanpGez5POjN5MWdaXl50bDVyZi5VaiR4JnMybUdTWiMqVVYnUWFibSpULFVLPXNQaDFCc35Beil4ZVEsZXlmdG1pNGhkM1VxYSZ4J098Lk9Kc343I1VyPT41PjZVd2JfKkxXTTRDKS0nKC8yM10wRTgkaV1UOkpQeCdWSUFgQHQ7RjJ0eXExI1E8PSpzPkJlOm1BdHUlKzsqVjMwZWo6SUJPdi4qUV8xeFllS2dZUnE0W297I3U8cHcnVGtLSCxQTHJWc3g1U1VdTX4yT3o/eShlQml0Z0d7QDdDVDJPQVkyPlpoKFNpZFY3KFNxcHY9VW1DfkdIPSdBUUVNblhdKi5qIU8qOXlsREhxO3BlPmYlem11UVkvM0xzWHw7Mjk4NSpVSzBNWkZifD4tQiNEUW9vTGJeUXRhQHI9b1hjOlZvUj11RUVDJkYwOTI7LVR1JCVwaWUmLTwofX4qYE5fJE0hcSF4a1VnPD9NfEtHdyE4W3dHWGN4UHI0NzY8Yio1YkA5Q1htXzVwSiVaWidaSls3NFdsTmZhcXVtckt6XWc7Wk03R3IxQywsUzxnYHYwd2hEMjRiNSpUQjZLcCZeaHZ7djIoJ2l1LyQ3cjh2eU9ofl4laSxDekJ6SGkuS0pdYitsWD9EIWMsJlVuajFzWWkydWhNYz5uNi4mbTBeTCc+WiNzYX1YRz94fjMoN3VrOUBMM0N+RD8uPSMrdX4oU2suVHJRVCpCdzZzL2FRIUkhKiR7bmEmXyk0QE5dK0hhOGdIKG5YNXskJGB3bi1CbVR5R0swMUJ8Q0Z+KiFPLEpfMH4vb1BDPXpoeS8qP083ek5zQFtZIy8hNz0/YDJ4V1VzbFNFNjomOHtOXSxwM10zaTJqL1thd3U4UjhRM3tESVtBKlJDI0pKKlUmLGQkV3U9N1NCbGJlX11aYEpsQC9oRiF9NDE2NDl7VyVwS3NsZH4vfEkjaCQ0Umk2I3R9KlB4XjRyNiUlKjVnOG5GRyZWbEQoWFN+bDBuVWFwV2QyfjU1RUp2KCkoeENuTiNmfDY9K3wxNFthPlhwYFFvOTopRDI1WUdOaHIqey9vRixpQzkrVjNsKmpRb2RQRU1IQU9+NyxHTHo8SFtqJ0lzWlhATSl5eWFkY3MyeHlCZTY4MWVnZzRyIV9geExJR1lMV2RBMFFvWD5uamEhVm8zMSs4O1coWFIuaSc5Mip9TSchMXs3bmM4cDBRVEwvbTotdStaL2g2Qk5uX1BSZ24+SEZdfidIN3pjWzhXc0dQPSwtfkUqWCpSXjx2UT1LRSUqNTRjUy8/LDVKOkI6UTwsdGJ5Ui9hMyc2VixHRC5KZjZuZn5UUWFiNSwxYTo6fTZpfGo2MUJ4dGtBJmhTKj5CVFQlWmYsXmN5LGlYNihOVFd3bTtSQnc4TmY1W3kkXywwP3c1dSU3bEN8ZT9xd1VTNThzfk5zZHozeFpAclNZa255fC4oMjU5UCQ0KW9jOlJJOng2Tz0hT0I1OHEwIX5pLFEmZjhwdH1pQmlPIS45JnFaMVkyZUlIU0RCd21CfTpDZV9seVY7UmguJjksRTkraVkue2h9SXxiaHdeO0I4UTtZa0NyZkJPY1lFKz8mcUMlRz9qVFBIWSRHZ28+NWthVF9bKlVtcy1UOV9rR0M9OFhiTlg1P3syNl84bzt0Q2R+ZyozaDYyKiVBKi4mY0MtaGA+XzAmbWRBdG8+Xnt+cHUneHFedHFxOz0+cltTUy5VPFpaLnNYMWQmeiE6ZH4sZ3g2VHQySmMyTGlgRjhrO29pJXV2Myx+XnxfUicmKEYxbns7On45WHx2SnVhXTg7R1NTeH5xIyVKT104dChAI0RAfX5jLDB3Y3BXQjVmRXpdeVg8TDdMJyovaTRbV001MGkqJVMjXTIuPl5DcXJPcmNnS3NVLC9QXjYrKSllJmN6KF5lX3pDV3dNMlFyJiZBR31UQlF9WSMuQWZ2dVgqazNge0ImQGsrQWN6TEVWcF40eDYvZ3c4SF19Qz5WWU14K3dQKzlzV1lQTHZrb2RBfm8jWD4sUCtAbW4/JTdjLyZFWj1QQFV1WnVTSClaQlR9WDNzQjs3YDIpd3U6OTVJcC1vSV0kZygxbGg6eHdTdVlud1NNLCpqLEUhLXExcklUI3Z1Zyp2SXdVVlRGSCl8a0h0UXNRRU11c2x2UlFYeWlIMmgxLERPWF5JLVlQMGAwMjZEWVFASUtyekokUk9hSCQ8UyNEWUAxbihWT2BQIT9SJFlYenY+ajoqQ0YwPC88fE5ARyxFQn5eOElUQyU+QX1nPkA3YV1ufmBIeHwvYT5DYlckJT1ZPi96VHdgTS99OzRMXzUhPic9MlRpcjsnZFUzditTWFdZUjsueyk4UnIjQmA4QStZflFGQUw0dDZiezInNGJjRj9tPyp+aXpCY0QrS0tldGZRR0kzbGEyb1ZwcFJpNHtESE9meWtNcWNddWQ3PzJsfEorbEllQ2doQGUqU287Pl0vPTAkd2ZQPmBUSCgjKnpMSFZScDt8SldYXjt5WE9eKnZOeCcqO3pFZCdpZjM3YmgzZWNjfGNiTmdgeX5tVnAwM3ZnSEQ2W3UhdSVvRm9zdT56MGUoNWNBWT1BfXJAdlhtXyozKzomZDNEdF9hMXItYVJBS0owX0pVV18oKkNHZHEkJUkzMEphSSx6RF0nUWxnPyZHbGFhPHFmSXFldmw5flsod2QteUEpMkAtTU47Zi05a1pLYllXNnp1V0pIaGV8cXRsRDlofVZXWEJhNiF0PF82bFprUzRVbllIMkYsJ0p9OWhtOjlvQGErYmhWLGlXbGI+YXd+aC9JZiUrQjF6bnJBKX5Ib1ZiSHVkSSRaV0IyLnpXenFvTmtnM1VLJ3xkaHNWRH5SVDk6UVQmWjBdQE9EYWBmRH1mRXxwam05KTY+flNXSmVyMjl9Ykk2RG1gJGwvL0JJKiUkXiFCIShLalMkeHZqYGA4K2N2PlZsfWBLfDpQUFoyQzFPUHdgKW4pZXZFMkNMelUnWSVgNDxUYHp9LzdmbGMhcnVfQT4hYn5YbWlyRytsOWone19Hc1ovUyVMTzBrUFo6W0RjNGAuTHMnTUdseyMsKm9GI0x9ITVEX3dddzom";
+const PACKED_FREQ = [2, 2, 2, 1, 2, 1, 2, 3, 2, 2, 3, 4, 3, 5, 6, 6, 60, 36, 40, 44, 49, 71, 81, 99, 117, 149, 172, 212, 221, 254, 268, 327, 261, 258, 226, 211, 168, 132, 113, 86, 73, 64, 50, 39, 34, 33, 49, 7, 7, 6, 5, 3, 3, 2, 1, 3, 2, 2, 2, 2, 2, 2, 4];
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function unpack(data, freq) {
+  const lut = [];
+  for (let i = 0; i < freq.length; i++) {
+    const n = freq[i];
+    const start = lut.length;
+    for (let k = 0; k < n; k++) lut.push([i - 31, n, start]);
+  }
+  let state = 0, pos = 0;
+  function row(size) {
+    const out = [];
+    for (let k = 0; k < size; k++) {
+      while (state < (1 << 24)) {
+        const c = data[pos++];
+        state = state * 92 + c - 33 - (c > 34 ? 1 : 0) - (c > 92 ? 1 : 0);
+      }
+      const block = Math.floor(state / 4096), offset = state % 4096;
+      const e = lut[offset];
+      state = block * e[1] + offset - e[2];
+      out.push(e[0]);
+    }
+    return out;
+  }
+  const shapes = [[235, 44], [40, 44], [41, 40], [156, 18]];
+  return shapes.map(([m, nn]) => { const mat = []; for (let r = 0; r < m; r++) mat.push(row(nn)); return mat; });
+}
+const [A, U, O, H] = unpack(b64ToBytes(PACKED_B64), PACKED_FREQ);
+
+// ===================== synthesis engine =====================
+function dot(x, y) { let s = 0; for (let i = 0; i < x.length; i++) s += x[i] * y[i]; return s; }
+function tanh(x) { return 2 / (1 + Math.pow(2.718281828, -2 * x)) - 1; }
+function pyRound(x) {
+  const f = Math.floor(x), d = x - f;
+  if (d < 0.5) return f;
+  if (d > 0.5) return f + 1;
+  return (f % 2 === 0) ? f : f + 1;
+}
+function v1jReal(x) { return Math.cos(Math.PI / 2 * x); }
+function v1jImag(x) { return Math.sin(Math.PI / 2 * x); }
+
+function plan(ws, punc) {
+  const ps = phones(ws);
+  const spans = [], pitch = [], beats = [];
+  for (let i = 0; i < ps.length; i++) {
+    const [c, b, e, s, last, weak, peak, j] = ps[i];
+    const l = i ? ps[i - 1][0] : 0;
+    const d = ps.length - 1 - i;
+    const r = d ? ps[i + 1][0] : 0;
+    const q = punc === '?' ? 1 : 0;
+    const g = [b, e, s, last, weak, peak, j === 0 ? 1 : 0, i / ps.length - 0.5,
+      1 / (1 + i * 0.4), 1 / (1 + d * 0.4), d < 3 ? 1 : 0, q, q / (1 + d * 0.3), V.includes(P[c]) ? 1 : 0, 1];
+    const rows = [H[c], H[N + l], H[2 * N + r], ...H.slice(3 * N, H.length - 3)];
+    const h = [];
+    for (let jj = 0; jj < 18; jj++) {
+      let acc = rows[0][jj] + rows[1][jj] + rows[2][jj];
+      for (let kk = 3; kk < rows.length; kk++) acc += rows[kk][jj] * g[kk - 3];
+      h.push(tanh(acc / 16));
+    }
+    const logdur = dot(h, H[H.length - 3]) / 16;
+    const a = dot(h, H[H.length - 2]) / 16;
+    const u = dot(h, H[H.length - 1]) / 16;
+    const n = Math.max(7, Math.min(47, pyRound(16 * Math.pow(2, logdur / 1.7) * (1 - 0.14 * weak) + 1.5)));
+    spans.push([l, c, r, b, e, s, n, weak]);
+    if (peak && !weak) beats.push([pitch.length + n * 0.47, v1jReal(j * 1.38)]);
+    for (let k = 0; k < n; k++) pitch.push(a + (u - a) * ((k + 0.5) / n - 0.26) * 2);
+  }
+  const size = pitch.length;
+  if (!size) return [spans, pitch];
+  for (let pass = 0; pass < 3; pass++) {
+    const ext = [];
+    for (let k = 0; k < 6; k++) ext.push(pitch[0]);
+    for (const v of pitch) ext.push(v);
+    for (let k = 0; k < 6; k++) ext.push(pitch[pitch.length - 1]);
+    const np = new Array(size);
+    for (let jj = 0; jj < size; jj++) {
+      let s = 0;
+      for (let k = 0; k < 13; k++) s += ext[jj + k];
+      np[jj] = s / 13;
+    }
+    pitch.length = 0; pitch.push(...np);
+  }
+  for (const [pos, y] of beats) {
+    const lo = Math.max(0, Math.trunc(pos) - 61), hi = Math.min(size, Math.trunc(pos) + 62);
+    for (let k = lo; k < hi; k++) pitch[k] += (0.18 + 0.41 * y) * Math.pow(2.71828, -Math.pow((k - pos) / 25, 2));
+  }
+  return [spans, pitch];
+}
+
+function predict(l, c, r, b, e, s, d, t) {
+  const rows = [A[c], A[N + c], A[2 * N + c], A[3 * N + l], A[4 * N + r], ...A.slice(5 * N)];
+  const h = [];
+  for (let j = 0; j < 44; j++) {
+    const x = rows[0][j], y = rows[1][j], w = rows[2][j], u = rows[3][j], v = rows[4][j];
+    const a = rows[5][j], f = rows[6][j], g = rows[7][j], m = rows[8][j], jj = rows[9][j];
+    const val = x + y * t + w * t * t + u * (1 - t) * (1 - t) / 4 + v * (1 + t) * (1 + t) / 4 +
+      0.65 * (b * a + e * f + s * g) + d * m + jj;
+    h.push(tanh(val * 2.2 / 15));
+  }
+  const h2 = U.map(row => tanh(dot(row, h) * 1.45 / 15));
+  return O.map(row => dot(row, h2) * 1.7 / 15);
+}
+
+const VOICELESS = 'ptkfswcxPTKFSXCW';
+function spectrum(c, t, s, out) {
+  const v = VOICELESS.includes(c) ? 0 : Math.min(1, Math.max(0, (out[0] / 7 + 0.5) * 1.14 - 0.066));
+  const x = [];
+  for (let i = 0; i < 40; i++) {
+    x.push(out[1 + i] - Math.min((i + 1) * 0.39 + 1.75, 6.3) + (i >= 28 ? 0.5 : 0.0));
+  }
+  let sum = 0;
+  for (const a of x) sum += Math.pow(4, a);
+  const rms = Math.pow(Math.sqrt(sum) + 0.3, -0.15);
+  return [v, x, rms];
+}
+
+function phrase(ws, punc) {
+  const [spans, pitch] = plan(ws, punc);
+  const frames = [];
+  let i = 0;
+  for (const span of spans) {
+    const [l, c, r, b, e, s, n, weak] = span;
+    let g = n / 17, j = 0;
+    while (g < 0.7) { g *= 2; j -= 1; }
+    while (g > 1.4) { g /= 2; j += 1; }
+    const d = 0.46 * (j + 2.88539 * (g - 1) / (g + 1));
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n;
+      const left = pitch.length - i;
+      let f = PITCH_REF - 1 + pitch[i] * 20 + 4 * v1jImag(i * 0.036);
+      f += Math.pow(Math.max(0, 1 - left / 69), 1.6) * (punc === '?' ? 49 : punc === ',' ? 24 : -8);
+      const [v, x, rms0] = spectrum(P[c], t, s, predict(l, c, r, b, e, s, d, t * 2 - 1));
+      let rms = rms0;
+      const si = v1jImag(i * 0.029);
+      rms *= 0.87 + 0.19 * si * si;
+      rms *= 1 - 0.24 * weak + 0.094 * pitch[i] + 0.1 * s;
+      frames.push([Math.min(300, Math.max(60, f)), v, x, rms * (1 - 0.55 * Math.pow(Math.max(0, 1 - left / 32), 2))]);
+      i += 1;
+    }
+  }
+  return frames;
+}
+
+function frames(text) {
+  const pause = [183, 0, null, 0];
+  const out = [];
+  for (let k = 0; k < 20; k++) out.push(pause);
+  let found = false;
+  for (const [ws, punc] of phrases(text)) {
+    found = true;
+    out.push(...phrase(ws, punc));
+    const np = ',;:'.includes(punc) ? 31 : 57;
+    for (let k = 0; k < np; k++) out.push(pause);
+  }
+  if (!found) throw new Error('expected Russian text or digits');
+  return out;
+}
+
+// ===================== vocoder =====================
+const rev = [];
+for (let i = 0; i < 256; i++) {
+  let v = i, r = 0;
+  for (let k = 0; k < 8; k++) { r = (r << 1) | (v & 1); v >>= 1; }
+  rev.push(r);
+}
+const stages = [1, 2, 4, 8, 16, 32, 64, 128].map(n => {
+  const roots = [];
+  for (let i = 0; i < n; i++) roots.push([Math.cos(Math.PI * i / n), Math.sin(Math.PI * i / n)]);
+  return roots;
+});
+const windowArr = [];
+for (let i = 0; i < 256; i++) windowArr.push(Math.sin(Math.PI * i / 256));
+
+function fft(x) {
+  const y = new Array(256);
+  for (let i = 0; i < 256; i++) { const c = x[rev[i]] || [0, 0]; y[i] = [c[0], c[1]]; }
+  for (const roots of stages) {
+    const n = roots.length;
+    for (let j = 0; j < 256; j += 2 * n) {
+      for (let k = 0; k < n; k++) {
+        const z = roots[k];
+        const ia = j + k, ib = ia + n;
+        const a = y[ia], b = y[ib];
+        const br = b[0] * z[0] - b[1] * z[1];
+        const bi = b[0] * z[1] + b[1] * z[0];
+        y[ia] = [a[0] + br, a[1] + bi];
+        y[ib] = [a[0] - br, a[1] - bi];
+      }
+    }
+  }
+  return y;
+}
+
+const bands = (() => {
+  const edges = [];
+  for (let f = 0; f <= 3200; f += 100) edges.push(f);
+  edges.push(3500, 3800, 4150, 4600, 5200, 5900, 6700, 7600, 8000);
+  const res = [];
+  let i = 0;
+  for (let j = 0; j < 129; j++) {
+    const f = 16000 * j / 256;
+    while (edges[i + 1] < f) i++;
+    const a = (f - edges[i]) / (edges[i + 1] - edges[i]);
+    const damp = 0.998 - Math.min(0.31, 0.30 * Math.pow(f / 3500, 2)) - 0.54 * Math.min(1, Math.pow(f / 4800, 2));
+    res.push([i, 1 - a, a, damp]);
+  }
+  return res;
+})();
+
+function filterFrame(w, prev, x, nxt, v) {
+  const prevX = prev || x, nxtX = nxt || x;
+  const xs = [];
+  for (let i = 0; i < x.length; i++) xs.push(xs.length === -1 ? 0 : (0.30 * prevX[i] + 0.4 * x[i] + 0.30 * nxtX[i]));
+  const arr = [xs[0] - 2, ...xs, xs[xs.length - 1] - 1.6];
+  const g = bands.map(([i, l, h]) => arr[i] * l + arr[i + 1] * h);
+  const cep = fft([...g, ...[...g.slice(1, 128)].reverse()].map(z => [z, 0]));
+  const envIn = [];
+  envIn.push([cep[0][0] / 256, cep[0][1] / 256]);
+  for (let i = 1; i < 128; i++) envIn.push([cep[i][0] / 128, 0]);
+  envIn.push([cep[128][0] / 256, cep[128][1] / 256]);
+  for (let i = 0; i < 127; i++) envIn.push([0, 0]);
+  const env = fft(envIn);
+  const sig = fft(Array.from({ length: 256 }, (_, i) => {
+    const wi = w[i] || [0, 0];
+    return [windowArr[i] * wi[0], windowArr[i] * wi[1]];
+  }));
+  const band = [[0, 0]];
+  for (let i = 1; i < 129; i++) {
+    const a = sig[i];
+    const src = sig[256 - i];
+    const b = [src[0], -src[1]];
+    const q = bands[i][3] * Math.pow(v, 0.73);
+    const sq = Math.sqrt(q), sn = Math.sqrt(1 - q);
+    const re = (a[0] + b[0]) * sq + (a[1] - b[1]) * sn;
+    const im = (a[1] + b[1]) * sq - (a[0] - b[0]) * sn;
+    const mag = Math.pow(2, env[i][0]);
+    const ang = env[i][1] * Math.LN2;
+    const wr = mag * Math.cos(ang), wi = mag * Math.sin(ang);
+    band.push([re * wr - im * wi, re * wi + im * wr]);
+  }
+  const full = [...band];
+  for (let k = 127; k >= 1; k--) full.push([band[k][0], -band[k][1]]);
+  return fft(full);
+}
+
+function speakSamples(text) {
+  let z = 123, phase = 0, step = 1;
+  let w = [];
+  for (let i = 0; i < 128; i++) w.push([0, 0]);
+  let y = new Array(256).fill(0);
+  let buf = [];
+  const out = [];
+  for (const frame of frames(text)) {
+    buf.push(frame);
+    if (buf.length > 4) buf.shift();
+    for (let k = 0; k < 80; k++) {
+      z = (z * 48271) % 2147483647;
+      w.push([0, (z / 1073741824 - 1) * 1.73205]);
+      phase += frame[0] / 16000;
+      if (phase >= step) {
+        phase -= step;
+        step = 1 + 0.008 * (z / 1073741824 - 1);
+        const t = phase * 16000 / frame[0];
+        const a = Math.sqrt(16000 / frame[0]) * (0.90 + 0.20 * z / 2147483648);
+        w[w.length - 1][0] += a * (1 - t);
+        w[w.length - 2][0] += a * t;
+      }
+    }
+    if (buf.length < 3) continue;
+    const fr = buf[buf.length - 3];
+    const v = fr[1], x = fr[2], r = fr[3];
+    if (x) {
+      const cur = filterFrame(w, buf[0][2], x, buf[buf.length - 2][2], v);
+      for (let i = 0; i < 256; i++) {
+        const c = cur[i === 0 ? 0 : 256 - i];
+        y[i] += windowArr[i] * c[0] * r * 80 / (256 * 256);
+      }
+    }
+    for (let i = 0; i < 80; i++) {
+      let a = y[i] * 1.74;
+      a = Math.min(0.995, Math.max(-0.995, a / (1 + 0.18 * a * a)));
+      out.push(Math.trunc(a * 31700));
+    }
+    y = y.slice(80).concat(new Array(80).fill(0));
+    w = w.slice(80);
+  }
+  return out;
+}
+
+function speak(text) {
+  const samples = speakSamples(text);
+  const pcm = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) pcm[i] = samples[i];
+  return pcm;
+}
+
+function pcmToWavBlob(pcm) {
+  const dataLen = pcm.length * 2;
+  const buf = new ArrayBuffer(44 + dataLen);
+  const dv = new DataView(buf);
+  const wstr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  wstr(0, 'RIFF'); dv.setUint32(4, 36 + dataLen, true); wstr(8, 'WAVE');
+  wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true); dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true);
+  dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  wstr(36, 'data'); dv.setUint32(40, dataLen, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+// ===================== UI =====================
+if (typeof document !== 'undefined') {
+  const $ = id => document.getElementById(id);
+  const textEl = $('text'), statusEl = $('status'), speakBtn = $('speakBtn'), wavBtn = $('wavBtn');
+  let lastPcm = null, ctx = null;
+
+  document.querySelectorAll('.presets button').forEach(b => {
+    b.addEventListener('click', () => { textEl.value = b.dataset.t; });
+  });
+
+  speakBtn.addEventListener('click', () => {
+    const text = textEl.value.trim();
+    if (!text) { statusEl.textContent = 'Введите текст'; return; }
+    speakBtn.disabled = true; wavBtn.disabled = true;
+    statusEl.textContent = 'Синтез…';
+    setTimeout(() => {
+      try {
+        const t0 = performance.now();
+        const pcm = speak(text);
+        lastPcm = pcm;
+        const sec = pcm.length / 16000;
+        statusEl.textContent = `Готово: ${sec.toFixed(2)} с (${Math.round(performance.now() - t0)} мс)`;
+        wavBtn.disabled = false;
+        if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state === 'suspended') ctx.resume();
+        const f32 = new Float32Array(pcm.length);
+        for (let i = 0; i < pcm.length; i++) f32[i] = pcm[i] / 32768;
+        const buffer = ctx.createBuffer(1, pcm.length, 16000);
+        buffer.copyToChannel(f32, 0);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+        src.start();
+      } catch (e) {
+        statusEl.textContent = 'Ошибка: ' + e.message;
+      } finally {
+        speakBtn.disabled = false;
+      }
+    }, 10);
+  });
+
+  wavBtn.addEventListener('click', () => {
+    if (!lastPcm) return;
+    const blob = pcmToWavBlob(lastPcm);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'voice_ru.wav';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { phrases, phones, analyzeWord, plan, predict, spectrum, phrase, frames, speak, speakSamples, pcmToWavBlob, filterFrame, fft, bands, windowArr, P, V, A, U, O, H, STRESS, SPECIAL };
+}
+</script>
+</body>
+</html>
