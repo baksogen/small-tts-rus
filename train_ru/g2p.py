@@ -14,6 +14,7 @@ to phone durations.
 """
 
 import base64
+import re
 import difflib
 import pathlib
 import re
@@ -706,6 +707,156 @@ def _ru_number_token(tok):
 
 _RU_PCT_RE = re.compile(r"(?<![\w\d])(-?)(\d+(?:[.,]\d+)?)\s*%")
 _RU_NUM_RE = re.compile(r"(?<![\w\d])(-?)(\d+(?:[.,]\d+)?)")
+
+
+
+def _read_digits_ru(num: str):
+    """Read digits individually for phone numbers."""
+    digit_map = {
+        '0': 'ноль', '1': 'один', '2': 'два', '3': 'три', '4': 'четыре',
+        '5': 'пять', '6': 'шесть', '7': 'семь', '8': 'восемь', '9': 'девять',
+        '+': 'плюс', '-': 'дефис', '(': '', ')': '', ' ': ''
+    }
+    words = []
+    for c in num:
+        if c in digit_map and digit_map[c]:
+            words.append(digit_map[c])
+    return words
+
+
+def _read_date_ru(num: str):
+    """Read date as 'день месяц год'."""
+    sep = '.' if '.' in num else '/'
+    day, month, year = num.split(sep)
+    day_w = num_words(day)
+    month_names = ['', 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+                   'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+    month_w = [month_names[int(month)]]
+    year_w = num_words(year)
+    return day_w + month_w + num_words(year)
+
+
+def _read_year_ru(year: str):
+    """Read year properly - as a number for 19XX/20XX."""
+    return num_words(year)
+
+
+def _read_phone_ru(num: str):
+    """Read phone number digit by digit."""
+    return _read_digits_ru(num)
+
+
+def _read_percent_ru(num: str):
+    """Read percentage with decimal."""
+    return _ru_percent_words(num) + ['процента']
+
+
+
+def _expand_all_numbers_ru(text: str):
+    """Expand ALL numbers in text to Russian words (for Russian context).
+    Handles: plain numbers, decimals, percentages, phone numbers, dates, years.
+    """
+    # Phone numbers: +7..., 8-..., (XXX) XXX-XX-XX, etc.
+    def phone_repl(m):
+        return " ".join(_read_phone_ru(m.group(0)))
+    
+    phone_pattern = re.compile(
+        r'(?<!\w\d)'  # Not preceded by word char or digit
+        r'(?:\+?7|8|800|888)'    # +7, 8, or Russian toll-free codes 800, 888
+        r'[\s\-\(\)]*'  # Optional separators
+        r'\d{3}'         # 3 digits
+        r'[\s\-\)]*'   # Optional separators
+        r'\d{3}'         # 3 digits
+        r'[\s\-]*'      # Optional separators
+        r'\d{2}'         # 2 digits
+        r'[\s\-]*'      # Optional separators
+        r'\d{2}'         # 2 digits
+        r'(?!\w\d)'     # Not followed by word char or digit
+    )
+    
+    text = phone_pattern.sub(lambda m: " ".join(_read_phone_ru(m.group(0))), text)
+    
+    # Dates: DD.MM.YYYY or DD/MM/YYYY
+    def date_repl(m):
+        return " ".join(_read_date_ru(m.group(0)))
+    
+    date_pattern = re.compile(
+        r'(?<!\w\d)'
+        r'(?:0?[1-9]|[12]\d|3[01])'  # Day 1-31
+        r'[./]'                        # Separator
+        r'(?:0?[1-9]|1[0-2])'          # Month 1-12
+        r'[./]'                        # Separator
+        r'(?:19|20)\d{2}'             # Year 1900-2099
+        r'(?!\w\d)'
+    )
+    
+    text = date_pattern.sub(lambda m: " ".join(_read_date_ru(m.group(0))), text)
+    
+    # Years: 19XX or 20XX (standalone 4-digit numbers)
+    year_pattern = re.compile(r'(?<!\w\d)(?:19|20)\d{2}(?!\w\d)')
+    text = year_pattern.sub(lambda m: " ".join(num_words(m.group(0))), text)
+    
+    # Percentages with decimal: 12,5% or 0,5%
+    pct_pattern = re.compile(r'(?<![\w\d])(-?)(\d+(?:[.,]\d+)?)\s*%')
+    def pct_repl(m):
+        return " ".join(_ru_percent_words(m.group(1) + m.group(2)))
+    text = pct_pattern.sub(pct_repl, text)
+    
+    # Regular numbers and decimals (standalone)
+    num_pattern = re.compile(r'(?<![\w\d])(-?)(\d+(?:[.,]\d+)?)(?![\w\d])')
+    def num_repl(m):
+        return " ".join(_ru_number_token(m.group(1) + m.group(2)))
+    text = num_pattern.sub(num_repl, text)
+    
+    return text
+
+
+
+def _expand_special_ru(text: str):
+    """Pre-process special patterns (phones, dates, etc.) before general number expansion."""
+    # Phone numbers: +7..., 8-..., (XXX) XXX-XX-XX, etc.
+    def phone_repl(m):
+        return " ".join(_read_phone_ru(m.group(0)))
+    
+    # Match phone numbers: +7..., 8-..., (XXX) XXX-XX-XX, 8 XXX XXX XX XX, etc.
+    phone_pattern = re.compile(
+        r'(?<!\w\d)'  # Not preceded by word char or digit
+        r'(?:\+?7|8|800|888)'    # +7, 8, 800, or 888
+        r'[\s\-\(\)]*'  # Optional separators
+        r'\d{3}'         # 3 digits
+        r'[\s\-\)]*'   # Optional separators
+        r'\d{3}'         # 3 digits
+        r'[\s\-]*'      # Optional separators
+        r'\d{2}'         # 2 digits
+        r'[\s\-]*'      # Optional separators
+        r'\d{2}'         # 2 digits
+        r'(?!\w\d)'     # Not followed by word char or digit
+    )
+    
+    text = phone_pattern.sub(lambda m: " ".join(_read_phone_ru(m.group(0))), text)
+    
+    # Dates: DD.MM.YYYY or DD/MM/YYYY
+    def date_repl(m):
+        return " ".join(_read_date_ru(m.group(0)))
+    
+    date_pattern = re.compile(
+        r'(?<!\w\d)'
+        r'(?:0?[1-9]|[12]\d|3[01])'  # Day 1-31
+        r'[./]'                        # Separator
+        r'(?:0?[1-9]|1[0-2])'          # Month 1-12
+        r'[./]'                        # Separator
+        r'(?:19|20)\d{2}'             # Year 1900-2099
+        r'(?!\w\d)'
+    )
+    
+    text = date_pattern.sub(lambda m: " ".join(_read_date_ru(m.group(0))), text)
+    
+    # Years: 19XX or 20XX (standalone 4-digit numbers)
+    year_pattern = re.compile(r'(?<!\w\d)(?:19|20)\d{2}(?!\w\d)')
+    text = year_pattern.sub(lambda m: " ".join(num_words(m.group(0))), text)
+    
+    return text
+
 
 
 def _expand_ru_numbers(text):

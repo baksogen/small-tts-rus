@@ -7530,30 +7530,44 @@ def _trim_audio(pcm, gap_sec):
 def speak(text):
     """Return signed 16-bit little-endian mono PCM at 16 kHz.
 
-    Supports Russian, English and mixed Russian/English text.
+    Primary: Russian TTS. English text without any Cyrillic letters
+    is handled by the English engine. Mixed text with Russian letters
+    uses Russian G2P for Russian, English G2P for English, numbers always in Russian.
     """
-    segs = split_segments(text)
-    if not segs:
-        raise ValueError("expected Russian or English text or digits")
-    if len(segs) == 1:
-        lang, chunk = segs[0]
-        return speak_en(chunk) if lang == "en" else speak_ru(chunk)
-    out = bytearray(b"\0\0" * int(0.06 * 16000))
-    last = len(segs) - 1
-    for idx, (lang, chunk) in enumerate(segs):
-        pcm = speak_en(chunk) if lang == "en" else speak_ru(chunk)
-        tail = chunk.rstrip()[-1] if chunk.rstrip() else ""
-        if idx == last:
-            gap = 0.0
-        elif tail in ".!?…":
-            gap = 0.24
-        elif tail in ",;:—–":
-            gap = 0.12
-        else:
-            gap = 0.025
-        out.extend(_trim_audio(pcm, gap))
-    out.extend(b"\0\0" * int(0.12 * 16000))
-    return bytes(out)
+    # Detect language: if ANY Cyrillic letter present -> mixed/Russian mode
+    has_cyrillic = any('а' <= c.lower() <= 'я' or c == 'ё' for c in text)
+    
+    if has_cyrillic:
+        # Mixed/Russian mode: expand ALL numbers to Russian format FIRST
+        from train_ru.g2p import _expand_special_ru, _expand_all_numbers_ru
+        text = _expand_special_ru(text)
+        text = _expand_all_numbers_ru(text)
+        segs = split_segments(text)
+        if not segs:
+            raise ValueError("expected Russian or English text or digits")
+        # Each segment uses its own engine
+        if len(segs) == 1:
+            lang, chunk = segs[0]
+            return speak_en(chunk) if lang == "en" else speak_ru(chunk)
+        out = bytearray(b"\0\0" * int(0.06 * 16000))
+        last = len(segs) - 1
+        for idx, (lang, chunk) in enumerate(segs):
+            pcm = speak_en(chunk) if lang == "en" else speak_ru(chunk)
+            tail = chunk.rstrip()[-1] if chunk.rstrip() else ""
+            if idx == len(segs) - 1:
+                gap = 0.0
+            elif tail in ".!?…":
+                gap = 0.24
+            elif tail in ",;:—–":
+                gap = 0.12
+            else:
+                gap = 0.025
+            out.extend(_trim_audio(pcm, gap))
+        out.extend(b"\0\0" * int(0.12 * 16000))
+        return bytes(out)
+    else:
+        # Pure English text (no Cyrillic) -> English engine
+        return speak_en(text)
 
 def save(pcm, prefix="voice_ru"):
     def u32(n):
